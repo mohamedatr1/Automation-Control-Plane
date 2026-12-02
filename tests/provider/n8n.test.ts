@@ -1,0 +1,212 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { MockN8nServer, type MockExecution, type MockWorkflow } from '../helpers/mock-n8n';
+import { N8nAdapter, normalizeN8nBaseUrl } from '../../src/server/providers/n8n';
+import { testConfig } from '../helpers/harness';
+import { AppError } from '../../src/server/lib/errors';
+
+const config = testConfig();
+
+const workflow = (id: string, active = true): MockWorkflow => ({
+  id,
+  name: `Workflow ${id}`,
+  active,
+  versionId: `v-${id}`,
+  activeVersionId: active ? `v-${id}` : null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+  tags: ['test'],
+  nodes: [
+    { id: `${id}-n1`, name: 'Webhook', type: 'n8n-nodes-base.webhook' },
+    { id: `${id}-n2`, name: 'HTTP', type: 'n8n-nodes-base.httpRequest' },
+  ],
+  connections: {},
+});
+
+const execution = (id: string, status: string): MockExecution => ({
+  id,
+  workflowId: 'wf-1',
+  status,
+  startedAt: '2026-02-01T10:00:00.000Z',
+  stoppedAt: status === 'running' ? null : '2026-02-01T10:00:04.000Z',
+  mode: 'trigger',
+  data:
+    status === 'error'
+      ? {
+          resultData: {
+            error: {
+              message: '401 Unauthorized',
+              node: { name: 'HTTP', type: 'n8n-nodes-base.httpRequest' },
+              httpCode: 401,
+            },
+            lastNodeExecuted: 'HTTP',
+          },
+        }
+      : {},
+});
+
+function adapter(server: MockN8nServer, overrides: { timeoutMs?: number; minIntervalMs?: number } = {}) {
+  return new N8nAdapter(
+    {
+      id: 'test',
+      baseUrl: server.url,
+      apiKey: 'test-api-key-12345',
+      allowSelfSignedTls: false,
+      timeoutMs: overrides.timeoutMs ?? 1500,
+      minRequestIntervalMs: overrides.minIntervalMs ?? 0,
+      allowPrivateNetwork: true,
+    },
+    config,
+  );
+}
+
+describe('n8n adapter against the public API contract (controlled fixture server)', () => {
+  let server: MockN8nServer | null = null;
+  afterEach(async () => {
+    await server?.stop();
+    server = null;
+  });
+
+  it('normalises base URLs with and without /api/v1', () => {
+    expect(normalizeN8nBaseUrl('https://n8n.example.com')).toBe('https://n8n.example.com/api/v1');
+    expect(normalizeN8nBaseUrl('https://n8n.example.com/')).toBe('https://n8n.example.com/api/v1');
+    expect(normalizeN8nBaseUrl('https://n8n.example.com/api/v1')).toBe(
+      'https://n8n.example.com/api/v1',
+    );
+    expect(normalizeN8nBaseUrl('https://example.com/n8n')).toBe('https://example.com/n8n/api/v1');
+  });
+
+  it('lists workflows across cursors', async () => {
+    server = new MockN8nServer({
+      pageSize: 2,
+      workflows: [workflow('wf-1'), workflow('wf-2'), workflow('wf-3', false)],
+    });
+    await server.start();
+    const api = adapter(server);
+    const first = await api.listWorkflows({ limit: 2 });
+    expect(first.data.map((w) => w.id)).toEqual(['wf-1', 'wf-2']);
+    expect(first.nextCursor).toBe('2');
+    const second = await api.listWorkflows({ limit: 2, cursor: first.nextCursor ?? undefined });
+    expect(second.data.map((w) => w.id)).toEqual(['wf-3']);
+    expect(second.nextCursor).toBeNull();
+    expect(second.data[0]!.active).toBe(false);
+  });
+
+  it('maps 401 to an authentication error', async () => {
+    server = new MockN8nServer({ apiKey: 'a-different-key' });
+    await server.start();
+    const api = adapter(server);
+    await expect(api.listWorkflows({ limit: 10 })).rejects.toMatchObject({
+      code: 'PROVIDER_AUTH_FAILED',
+    });
+  });
+
+  it('retries a 429 response for idempotent requests', async () => {
+    server = new MockN8nServer({
+      pageSize: 10,
+      workflows: [workflow('wf-1')],
+      rateLimitFirst: 1,
+    });
+    await server.start();
+    const api = adapter(server);
+    const page = await api.listWorkflows({ limit: 10 });
+    expect(page.data).toHaveLength(1);
+    expect(server.requests.filter((r) => r.url.includes('/workflows')).length).toBe(2);
+  });
+
+  it('does not retry a mutating retry request after an ambiguous server error', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1')],
+      executions: [execution('9001', 'error')],
+      retryBehavior: 'server_error',
+    });
+    await server.start();
+    const api = adapter(server);
+    await expect(api.retryExecution('9001', { loadWorkflow: false })).rejects.toMatchObject({
+      code: 'PROVIDER_UNAVAILABLE',
+    });
+    expect(server.retryCalls).toBe(1);
+  });
+
+  it('treats a retry response as a new execution, not a successful execution', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1')],
+      executions: [execution('9001', 'error')],
+    });
+    await server.start();
+    const api = adapter(server);
+    const result = await api.retryExecution('9001', { loadWorkflow: false });
+    expect(result.newExecutionId).toBe('9002');
+    expect(result.providerStatus).toBe('running');
+    expect(server.retryCalls).toBe(1);
+  });
+
+  it('extracts execution error detail through includeData', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1')],
+      executions: [execution('9001', 'error')],
+    });
+    await server.start();
+    const api = adapter(server);
+    const exec = await api.getExecution('9001');
+    expect(exec.error?.message).toBe('401 Unauthorized');
+    expect(exec.error?.nodeName).toBe('HTTP');
+    expect(exec.error?.httpCode).toBe(401);
+  });
+
+  it('activates via publish and confirms by reading the workflow back', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1', false)],
+      activationMode: 'publish',
+    });
+    await server.start();
+    const api = adapter(server);
+    const result = await api.setWorkflowActive('wf-1', true);
+    expect(result).toMatchObject({ active: true, confirmed: true, mechanism: 'publish' });
+    expect(server.activationCalls).toEqual(['publish']);
+  });
+
+  it('falls back to the legacy activate endpoint on 404', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1', false)],
+      activationMode: 'legacy',
+    });
+    await server.start();
+    const api = adapter(server);
+    const result = await api.setWorkflowActive('wf-1', true);
+    expect(result.confirmed).toBe(true);
+    expect(result.mechanism).toBe('activate');
+    expect(server.activationCalls).toEqual(['publish', 'activate']);
+  });
+
+  it('reports unsupported capabilities without pretending', async () => {
+    server = new MockN8nServer();
+    await server.start();
+    const api = adapter(server);
+    const caps = api.capabilities();
+    expect(caps.workflowVersionHistory?.supported).toBe('unverified');
+    expect(caps.workflowVersionHistory?.implemented).toBe(false);
+    expect(caps.inboundEvents?.supported).toBe('no');
+    expect(caps.executionRetry?.implemented).toBe(true);
+  });
+
+  it('times out bounded and reports a timeout error', async () => {
+    server = new MockN8nServer({ workflows: [workflow('wf-1')], delayMs: 2000 });
+    await server.start();
+    const api = adapter(server, { timeoutMs: 200 });
+    const started = Date.now();
+    await expect(api.listWorkflows({ limit: 10 })).rejects.toSatisfy(
+      (err: unknown) => err instanceof AppError && err.code === 'PROVIDER_TIMEOUT',
+    );
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('reports a connection test result with access scopes', async () => {
+    server = new MockN8nServer({ workflows: [workflow('wf-1')], executions: [] });
+    await server.start();
+    const api = adapter(server);
+    const result = await api.testConnection();
+    expect(result.ok).toBe(true);
+    expect(result.workflowAccess).toBe(true);
+    expect(result.executionAccess).toBe(true);
+  });
+});

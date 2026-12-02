@@ -1,0 +1,68 @@
+name: Bug report
+description: Report a reproducible defect without secrets or customer data.
+title: '[bug] '
+labels: ['bug', 'needs-triage']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include API keys, webhook URLs, customer data or execution payloads. Use synthetic examples.
+        Security vulnerabilities must go through a private security advisory, not this form.
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      placeholder: v1.0.0 or commit SHA
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Authentication / authorization
+        - n8n synchronization
+        - Workflow registry
+        - Executions / health
+        - Incidents
+        - Operational actions / approvals
+        - Alerts / notifications
+        - Reports / audit
+        - UI / accessibility
+        - Deployment / backup
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include request IDs, sync run stats, status codes (redact secrets).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: OS, Node version, n8n version, deployment shape, relevant non-secret config.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs / evidence
+      description: Never paste credentials, cookies or execution payloads.

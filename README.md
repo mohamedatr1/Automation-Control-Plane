@@ -1,0 +1,180 @@
+# Automation Control Plane
+
+An operations and governance layer for teams that run business-critical automation on **n8n**. It is not a workflow builder. It is the control plane around your automation estate:
+
+- a reliable **workflow registry** across multiple n8n instances;
+- **execution observability** with honest handling of delayed, duplicated, out-of-order and unknown provider data;
+- **incident investigation** with evidence, ownership and an append-only timeline;
+- **safe operational actions** (retry, replay, activate, deactivate, synchronize) with eligibility checks, approvals, idempotency and audit;
+- **alerting** with deduplication, cooldowns, bounded delivery retries and real delivery evidence;
+- **reports and an immutable audit history** that an operations team can defend.
+
+Status: **v1.0.0**. See [FINAL_REPORT.md](FINAL_REPORT.md) for a candid acceptance-criteria matrix and known limitations.
+
+---
+
+## Why this exists
+
+n8n tells you whether a single execution succeeded. It does not answer the questions an operations team asks across an estate:
+
+- Which workflows are silently broken right now, and since when?
+- What changed before failures started?
+- Which business process is affected, and who owns it?
+- Can we safely retry, or will we duplicate a side effect?
+- Who approved that deactivation, and what happened next?
+- Can we prove the automation infrastructure was healthy last month?
+
+Automation Control Plane connects to existing n8n instances through the supported public API, synchronizes identity and execution metadata, and preserves operator-owned context separately from provider-owned data.
+
+## Feature map
+
+| Area | What is delivered |
+| --- | --- |
+| Providers | n8n adapter with runtime capability detection; provider registry designed for additional adapters. Capabilities distinguish *provider-supported* from *implemented here*. |
+| Registry | Environments, teams, connections, workflows, business processes, operational tags, owners, importance, observed configuration snapshots. Idempotent by `(connection, provider workflow ID)`. |
+| Executions | Incremental synchronization with overlap, duplicate suppression, terminal-state protection, out-of-order detection, error categorization, duration, timelines, search. |
+| Health | Workflow/environment health from execution evidence, consecutive failures, success rates, stuck detection and configured run expectations. Explicit `unknown` and `paused` states. |
+| Incidents | Deliberate grouping of evidence, severity, status, assignee, append-only events, resolution text, linked workflows/executions, related-failure suggestions (never automatic merging). |
+| Actions | Retry, replay-with-current-workflow, activate, deactivate, synchronize. Approval policies per environment, separation of duties, idempotency keys, provider read-back, `accepted` vs `completed` vs `unknown`. |
+| Alerting | Consecutive-failure, failure-rate, stuck-execution, sync-failure and no-recent-success rules. Deduplicated events, cooldowns, Slack and signed generic webhook channels, delivery-attempt history. |
+| Governance | Global admins, teams, environment roles (viewer/operator/approver/manager), least-privilege server-side checks, approval decisions, immutable audit log with hash chain. |
+| Operations | Durable job queue with leases and bounded retries, dead-letter visibility, retention/archival, backup/restore, audit verification, system status. |
+| UI | Dense operational console with real loading/empty/error/partial/permission states, responsive layout, keyboard focus, theme support. |
+
+## Architecture at a glance
+
+```
+Browser (React SPA)
+        │  session cookie + CSRF, or bearer API token
+        ▼
+Fastify HTTP API ────────────────┐
+        │                        │
+        ▼                        ▼
+Domain services            Static web console
+(authz, actions, sync,     (served by the same
+ incidents, alerts,         Node process)
+ reports, audit)
+        │
+        ▼
+SQLite (WAL, foreign keys, migrations)
+        │
+        ├── durable job queue ──► Worker (leases, retries, recovery)
+        │                             │
+        │                             ├── n8n public API (egress policy)
+        │                             ├── Slack-compatible webhook
+        │                             └── generic signed webhook
+        │
+        └── append-only audit chain
+```
+
+One Node.js process serves the API, the console and the worker by default. `WORKER_ENABLED=false` separates the worker only as a deployment option; the job queue itself is durable and lease-based. SQLite is a deliberate zero-ops choice for a self-hosted control plane; see [Deployment](docs/deployment.md#scaling-and-the-sqlite-decision) for the scale ceiling and migration path.
+
+## Quick start
+
+Requirements: **Node.js 24+** (n8n 2.x requires Node 24 as well), npm 11+, a writable data directory. Docker is **not** required.
+
+```bash
+git clone <your-fork-url> automation-control-plane
+cd automation-control-plane
+npm ci
+
+cp .env.example .env
+# Generate a credential-encryption key and put it in .env:
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+
+npm run migrate
+npm run build
+npm start
+```
+
+Open `http://localhost:4000`.
+
+First-run setup is restricted to loopback unless `SETUP_TOKEN` is configured; production requires `SETUP_TOKEN`. Create the administrator, team and environment, then:
+
+1. Open **Environments → your environment → Add connection**.
+2. Enter the n8n base URL and an API key created in n8n under **Settings → n8n API**.
+3. Use **Test**, then **Sync now**. The first run lists workflows and up to `SYNC_EXECUTION_LOOKBACK_DAYS` of executions.
+4. Review **Workflows** and **Executions**, then configure an alert channel under **Alerts**.
+
+### Sample data
+
+To explore the product without a provider:
+
+```bash
+npm run seed:demo
+```
+
+This creates a clearly marked **Sample n8n Estate** with synthetic workflows, executions, incidents and alert events. Its connection is disabled and is labeled as not connected. Sample data is never mixed silently into a real environment. The seed requires an existing administrator (complete setup first).
+
+### Development
+
+```bash
+npm run dev          # API on :4000, Vite on :5173 (proxies /api)
+npm run typecheck
+npm test             # unit + integration + API + provider fixture tests
+npm run test:perf    # 20k execution performance checks
+npx playwright install chromium
+npm run test:e2e     # isolated E2E instance on :4200
+```
+
+## Repository layout
+
+```
+migrations/                 SQL migrations (immutable, checksummed)
+src/server/
+  api/                      HTTP routes, auth hooks, error envelope, security headers
+  services/                 domain services (sync, actions, alerts, incidents, reports…)
+  providers/                adapter interface + n8n adapter + normalization
+  domain/                   failure taxonomy
+  auth/                     sessions, environment role resolution
+  lib/                      crypto, egress, HTTP, redaction, errors, time
+  db/                       SQLite connection, migrations, row types
+  worker.ts                 durable job worker + scheduler
+  cli/                      migrate, backup, restore, verify-audit, seed, e2e
+src/web/                    React operations console
+src/shared/types.ts         API wire types shared by server and console
+tests/                      unit, integration, API, provider, perf, e2e
+docs/                       architecture, configuration, deployment, security…
+```
+
+## Security posture (summary)
+
+- Session cookies are `HttpOnly`, `SameSite=Strict`, `Secure` in production; CSRF token required for cookie-authenticated mutations.
+- Provider credentials and webhook URLs are encrypted with **AES-256-GCM** and key IDs; they are never returned by the API or written to audit metadata.
+- Authorization is enforced in the service layer per environment, not only hidden in the UI.
+- Outbound provider/webhook requests validate scheme, DNS-resolved addresses, private-network policy, redirects and timeouts (SSRF controls).
+- Provider responses and error text are treated as untrusted: validated, redacted, truncated, and never rendered as HTML.
+- Audit entries are append-only at the database level and hash-chained for tamper evidence.
+- Logs redact credentials, cookies and authorization headers.
+
+See [docs/security.md](docs/security.md) for the threat model and residual risks.
+
+## Documentation
+
+- [Architecture and domain model](docs/architecture.md)
+- [Configuration reference](docs/configuration.md)
+- [Deployment guide](docs/deployment.md) (systemd + reverse proxy, no Docker requirement)
+- [n8n integration and capability matrix](docs/n8n-integration.md)
+- [Security model](docs/security.md)
+- [Backup and restore](docs/backup-restore.md)
+- [Metric semantics](docs/metrics.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [API guide](docs/api.md)
+- [Testing strategy and evidence](docs/testing.md)
+- [Contributing](CONTRIBUTING.md)
+
+## Honest limitations
+
+- **n8n is the only provider adapter shipped.** The provider interface is real, but additional adapters require implementation and verification.
+- **Synchronization is polling-based.** No verified public n8n webhook contract for execution state is used. Delays are bounded by `SYNC_INTERVAL_SECONDS`.
+- **n8n public API version history is not relied on.** The console records *observed* configuration snapshots; this is evidence of change, not a provider-authored audit trail.
+- **SQLite is a single-writer store.** The default deployment is one application process. Multi-process workers are possible but not recommended without a shared database migration.
+- **Rate limiting is in-process.** It does not coordinate across processes.
+- **Retry/replay can duplicate side effects.** Eligibility is checked; downstream idempotency remains the operator's responsibility.
+- **Execution payload storage is off by default.** Error metadata is retained; full data is opt-in, redacted and truncated.
+- **No automated encryption-key re-wrap UI.** Old key IDs can be configured for decryption; rotation currently requires an operational procedure.
+- **Real n8n verification depends on the release.** The adapter was implemented from the official OpenAPI specification; any claim of live verification is recorded in [FINAL_REPORT.md](FINAL_REPORT.md). Fixture tests do not prove a live integration.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+data/
+backups/
+archives/
+*.log
+.env
+.env.local
+.DS_Store
+test-results/
+playwright-report/
+coverage/
+.tmp/
+.vite/
+.tmp-*
+*.pid

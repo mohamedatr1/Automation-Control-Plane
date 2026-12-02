@@ -1,0 +1,45 @@
+name: Feature request
+description: Describe an operational problem, not only a solution.
+title: '[feature] '
+labels: ['enhancement', 'needs-triage']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Operational problem
+      description: Who is affected, what decision or recovery is currently impossible or unsafe?
+    validations:
+      required: true
+  - type: textarea
+    id: users
+    attributes:
+      label: Target role and workflow
+      description: Viewer, operator, approver, manager, admin? What do they do before/after the change?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider impact
+      options:
+        - Provider-agnostic core
+        - n8n
+        - New provider adapter
+        - Notification integration
+        - None
+  - type: checkboxes
+    id: integrity
+    attributes:
+      label: Integrity and safety
+      options:
+        - label: This request does not require claiming provider support that is unverified.
+        - label: This request includes an authorization/approval consideration if it mutates provider state.
+        - label: This request includes an audit consideration if it changes operational state.
