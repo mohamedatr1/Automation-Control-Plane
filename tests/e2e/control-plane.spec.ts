@@ -130,6 +130,21 @@ test('theme toggle switches between the dark and light monochrome themes', async
   await expect(page.locator('html')).toHaveAttribute('data-theme', after ?? '');
 });
 
+test('creates an environment without stealing focus while typing', async ({ page }) => {
+  await login(page);
+  await navTo(page, /^Environments$/);
+  await page.getByRole('button', { name: 'New environment' }).click();
+  await expect(page.getByRole('heading', { name: 'Create environment' })).toBeVisible();
+  const nameInput = page.getByLabel('Name');
+  await nameInput.click();
+  await nameInput.pressSequentially('E2E created environment', { delay: 15 });
+  await expect(nameInput).toBeFocused();
+  await expect(nameInput).toHaveValue('E2E created environment');
+  await page.getByRole('button', { name: 'Create environment' }).click();
+  await expect(page.getByText('Environment "E2E created environment" created')).toBeVisible();
+  await expect(page.getByText('E2E created environment').first()).toBeVisible();
+});
+
 test('layout remains usable at tablet width', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 760 });
   await login(page);

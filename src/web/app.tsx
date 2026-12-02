@@ -142,6 +142,7 @@ function useTheme(): [string, () => void] {
 
 const NAV_ITEMS: Array<{ to: string; label: string; icon: React.ReactNode; end?: boolean; section?: string }> = [
   { to: '/', label: 'Overview', icon: <Icon name="grid" />, end: true, section: 'Operate' },
+  { to: '/environments', label: 'Environments', icon: <Icon name="stack" /> },
   { to: '/workflows', label: 'Workflows', icon: <Icon name="workflow" /> },
   { to: '/executions', label: 'Executions', icon: <Icon name="activity" /> },
   { to: '/incidents', label: 'Incidents', icon: <Icon name="alert" /> },
@@ -167,6 +168,13 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
         <rect x="2" y="2" width="5" height="4" rx="1" />
         <rect x="9" y="10" width="5" height="4" rx="1" />
         <path d="M4.5 6v3.5a1.5 1.5 0 0 0 1.5 1.5h3" />
+      </>
+    ),
+    stack: (
+      <>
+        <path d="m8 1.5 5.5 3L8 7.5 2.5 4.5 8 1.5Z" />
+        <path d="m2.5 8 5.5 3 5.5-3" />
+        <path d="m2.5 11.5 5.5 3 5.5-3" />
       </>
     ),
     activity: <path d="M1 8h3l2-5 3 10 2-5h4" />,

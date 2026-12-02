@@ -150,11 +150,19 @@ The first user run of `npm run dev` produced a black browser screen. Root cause:
 
 ### 4.15 Visual redesign after user feedback
 
-The initial console used a generic dark-teal card layout. It was replaced with a monochrome, typography-led control surface: Geist Sans/Geist Mono, black canvas, white primary actions, hairline borders, minimal radii, color reserved for operational state, a single estate-status band, compact attention queue and a full-width failure table. Both dark and light themes are included. Screenshots are in `docs/overview.png` and `docs/overview-light.png`. This is a design improvement, not a substitute for a formal accessibility audit.
+The initial console used a generic dark-teal card layout. It was replaced with a monochrome, typography-led control surface: Geist Sans/Geist Mono, black canvas, white primary actions, hairline borders, minimal radii, color reserved for operational state, a single estate-status band, compact attention queue and a full-width failure table. Both dark and light themes are included. The screenshot is in `docs/overview.png`. This is a design improvement, not a substitute for a formal accessibility audit.
 
 ### 4.16 Dependency audit
 
 The first `npm ci` reported four advisories, including two critical ones in Vitest's worker tooling. Vitest was upgraded to 5.1.2 and an `overrides` entry pins esbuild to 0.28.2, outside the vulnerable range. `npm audit` now reports **0 vulnerabilities** across production and development dependencies, and the full 121-test suite and E2E suite were rerun after the upgrade.
+
+### 4.17 Dialog focus and environment creation
+
+A second user run exposed that typing in the create-environment dialog moved focus to the close button after every character. The modal focus effect depended on an inline `onClose` callback, so it tore down and re-focused on every parent render. Fixed by storing the callback in a ref and running the focus effect only when `open` changes; initial focus now prefers the first form control. The Environments page was also missing from the primary navigation, so it was added. The complete create-environment flow was reproduced in a browser: typing stays in the name field, the team is preselected, `POST /api/v1/environments` returns 201, the modal closes and the new environment appears. This is covered by a new Playwright test.
+
+### 4.18 Font CSP
+
+The Vite font pipeline emitted some font sources as data URIs, which the original `font-src 'self'` policy blocked in production. `font-src` now allows `self` and `data:`. This keeps locally bundled fonts working without allowing remote font origins.
 
 ---
 
@@ -173,7 +181,7 @@ The first `npm ci` reported four advisories, including two critical ones in Vite
 - **Secret redaction in tool output** displayed real passwords/signing secrets as `[REDACTED:secret-assignment]`. This is a good security feature but made it ambiguous whether the file contained a placeholder. I verified with Node reading bytes. Human operators should know that displayed redaction is not necessarily file content.
 - **Windows/PowerShell quoting** is hazardous for inline scripts containing `$1`, `&&`, quotes and `<>`. This caused the JSX corruption noted above. File-based `.mjs` repair scripts and the edit tool were reliable.
 - **Long-running disk-heavy installs** (n8n unpack, Playwright) slowed the whole machine and made test timings unstable. One full test run under that contention took 185s and had one failure; the suite was rerun in a quiet state (see section 7).
-- **Verification gap caught by the user:** production-build E2E passed, but the Vite development proxy was not exercised until the user ran `npm run dev`; it returned a black screen. The proxy path collision and visual design were corrected and browser-verified afterward. This is recorded rather than hidden.
+- **Verification gap caught by the user:** production-build E2E passed, but the Vite development proxy was not exercised until the user ran `npm run dev`; it returned a black screen. A later browser run also caught a modal focus loop and a missing Environments nav link. All three were fixed and covered by browser checks. This is recorded rather than hidden.
 - **No subagents were used.** The task could have parallelized UI/docs/test writes, but the domain coupling and the risk of conflicting edits favored direct work. This was a deliberate orchestration choice, not a tool limitation.
 - **The loaded Vercel plugin context was not applicable.** The deployment target is self-hosted Node/SQLite, not Vercel. Its suggestion to install the Vercel CLI was ignored; no product behavior depends on Vercel. This is a context mismatch rather than an OCX error.
 
@@ -219,7 +227,7 @@ npx vitest run
   → 14 files, 121 tests passed (~21s in quiet state)
 
 npx playwright test
-  → 8 tests passed (Chromium, isolated :4200 instance)
+  → 9 tests passed (Chromium, isolated :4200 instance)
 
 npx vitest run --config vitest.perf.config.ts
   → 5 tests passed
@@ -247,7 +255,7 @@ filtered error query             4 ms
 
 ### E2E coverage
 
-Login and CSRF session; overview + sample banner + redesigned status band; workflow filtering, detail, metadata and observed history; execution error evidence and timeline; approval separation with two users; approver decision and dispatch failure on a disabled connection; incident note and status transition; alert rules/events; approval policy/system state; dark/light theme persistence; tablet width layout.
+Login and CSRF session; overview + sample banner + redesigned status band; workflow filtering, detail, metadata and observed history; execution error evidence and timeline; approval separation with two users; approver decision and dispatch failure on a disabled connection; incident note and status transition; alert rules/events; approval policy/system state; environment creation with focus-stability assertion; dark/light theme persistence; tablet width layout.
 
 ### Not tested
 

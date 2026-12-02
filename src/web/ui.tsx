@@ -546,24 +546,34 @@ export function Modal({
   large?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onCloseRef.current();
     };
     document.addEventListener('keydown', onKey);
-    const focusable = ref.current?.querySelector<HTMLElement>(
-      'input, select, textarea, button, [href], [tabindex]:not([tabindex="-1"])',
+    // Prefer the first real form control. Focusing the close button made the
+    // dialog feel like it was stealing focus on every keystroke.
+    const firstField = ref.current?.querySelector<HTMLElement>(
+      'input:not([type="hidden"]), select, textarea',
     );
-    focusable?.focus();
+    const firstControl = ref.current?.querySelector<HTMLElement>(
+      'button, [href], [tabindex]:not([tabindex="-1"])',
+    );
+    (firstField ?? firstControl)?.focus();
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = '';
       previous?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div

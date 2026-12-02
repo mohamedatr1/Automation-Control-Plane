@@ -150,7 +150,7 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
     reply.header('cross-origin-opener-policy', 'same-origin');
     reply.header(
       'content-security-policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     );
     if (ctx.config.cookieSecure) {
       reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
