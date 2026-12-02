@@ -1379,3 +1379,7 @@ table.data tr.clickable:focus-within {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ==========================================================================
+   Vercel-inspired monochrome control surface (v2)
+   ========================================================================== */

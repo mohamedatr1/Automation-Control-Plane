@@ -9,7 +9,7 @@ async function login(page: Page, credentials = ADMIN): Promise<void> {
   await page.getByLabel('Email').fill(credentials.email);
   await page.getByLabel('Password').fill(credentials.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Operational overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
 }
 
 async function navTo(page: Page, name: RegExp): Promise<void> {
@@ -24,7 +24,7 @@ async function logout(page: Page): Promise<void> {
 test('overview shows sample data, health and recent failures', async ({ page }) => {
   await login(page);
   await expect(page.getByText('Sample data').first()).toBeVisible();
-  await expect(page.getByText('Active workflows')).toBeVisible();
+  await expect(page.getByText('Active workflows', { exact: true })).toBeVisible();
   await expect(page.getByText('Order Sync → ERP').first()).toBeVisible();
   await expect(page.getByText('401 Unauthorized: Shopify credential expired').first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'Skip to content' })).toHaveCount(1);
@@ -116,6 +116,18 @@ test('alerts and settings surface policy and system state', async ({ page }) => 
   await expect(page.getByText('Deployment posture')).toBeVisible();
   await expect(page.getByText('Worker').first()).toBeVisible();
   await expect(page.getByText('Healthy').first()).toBeVisible();
+});
+
+test('theme toggle switches between the dark and light monochrome themes', async ({ page }) => {
+  await login(page);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', /dark|light/);
+  const before = await page.locator('html').getAttribute('data-theme');
+  await page.getByRole('button', { name: /Switch to (light|dark) theme/ }).click();
+  const after = await page.locator('html').getAttribute('data-theme');
+  expect(after).not.toBe(before);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', after ?? '');
 });
 
 test('layout remains usable at tablet width', async ({ page }) => {

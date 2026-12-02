@@ -9,7 +9,7 @@ function Panel() {
       <div>
         <div className="row" style={{ marginBottom: 26 }}>
           <div className="brand-mark" style={{ width: 34, height: 34 }}>
-            ACP
+            CP
           </div>
           <div>
             <div className="brand-name">Automation Control Plane</div>

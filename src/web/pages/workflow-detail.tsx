@@ -215,9 +215,12 @@ export function WorkflowDetailPage() {
           }
           subtitle={
             <>
-              {workflow.description ?? 'No operator description yet.'}{' '}
-              <span className="muted">
-                Source: {workflow.connectionName} · <span className="mono">{workflow.providerWorkflowId}</span>
+              <span>{workflow.description ?? 'No operator description yet.'}</span>
+              <span
+                className="tiny faint"
+                style={{ display: 'block', marginTop: 5, fontFamily: 'var(--font-mono)' }}
+              >
+                {workflow.environmentName} / {workflow.connectionName} / {workflow.providerWorkflowId}
               </span>
             </>
           }

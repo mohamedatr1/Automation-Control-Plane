@@ -28,7 +28,14 @@ All notable changes are documented here. This project follows semantic versionin
 - CSRF/origin checks, login rate limits and account lockout.
 - SSRF egress controls with request-time DNS validation and no redirects.
 - Redaction of credentials and sensitive metadata in logs/audit; append-only audit and incident events.
-- Upgraded `@fastify/static` to 11.0.0 to remediate published path traversal/route-guard advisories; `npm audit --omit=dev` reported 0 vulnerabilities at release time.
+- Upgraded `@fastify/static` to 11.0.0, Vitest to 5.1.2 and esbuild to 0.28.2 to remediate published advisories; `npm audit` reports 0 vulnerabilities at release time.
+- Fixed the development proxy path collision that served HTML instead of the frontend module (`/api` → `/api/`).
+
+### UX
+
+- Replaced the initial card-heavy dark theme with a monochrome, typography-led control surface using Geist Sans/Geist Mono, hairline borders and color reserved for operational state.
+- Rebuilt the overview around an estate-status band, a compact attention queue, environment health and a full-width failure table.
+- Added dark and light themes and screenshots in `docs/`.
 
 ### Known limitations
 

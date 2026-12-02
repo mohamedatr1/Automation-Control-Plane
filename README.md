@@ -2,6 +2,8 @@
 
 An operations and governance layer for teams that run business-critical automation on **n8n**. It is not a workflow builder. It is the control plane around your automation estate:
 
+![Automation Control Plane overview](docs/overview.png)
+
 - a reliable **workflow registry** across multiple n8n instances;
 - **execution observability** with honest handling of delayed, duplicated, out-of-order and unknown provider data;
 - **incident investigation** with evidence, ownership and an append-only timeline;
@@ -69,6 +71,7 @@ SQLite (WAL, foreign keys, migrations)
 
 One Node.js process serves the API, the console and the worker by default. `WORKER_ENABLED=false` separates the worker only as a deployment option; the job queue itself is durable and lease-based. SQLite is a deliberate zero-ops choice for a self-hosted control plane; see [Deployment](docs/deployment.md#scaling-and-the-sqlite-decision) for the scale ceiling and migration path.
 
+
 ## Quick start
 
 Requirements: **Node.js 24+** (n8n 2.x requires Node 24 as well), npm 11+, a writable data directory. Docker is **not** required.
@@ -88,6 +91,8 @@ npm start
 ```
 
 Open `http://localhost:4000`.
+
+> **Windows PowerShell 5.1:** `&&` is not a supported statement separator. Run each command on its own line, or use `;` in PowerShell 7+.
 
 First-run setup is restricted to loopback unless `SETUP_TOKEN` is configured; production requires `SETUP_TOKEN`. Create the administrator, team and environment, then:
 
@@ -116,6 +121,8 @@ npm run test:perf    # 20k execution performance checks
 npx playwright install chromium
 npm run test:e2e     # isolated E2E instance on :4200
 ```
+
+In development open **http://localhost:5173**, not the API port. The Vite server proxies `/api/` to Fastify and serves the React modules.
 
 ## Repository layout
 

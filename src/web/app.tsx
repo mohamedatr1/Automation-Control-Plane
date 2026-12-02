@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import type { EnvironmentRef, MeResponse } from '../shared/types';
 import { api, setCsrfToken, errorText } from './api';
 import {
@@ -108,6 +108,14 @@ export interface OverviewData {
   };
   recentFailures: import('../shared/types').ExecutionDto[];
   pendingApprovalRequests: import('../shared/types').ActionRequestDto[];
+  openIncidentList: Array<{
+    id: string;
+    title: string;
+    severity: import('../shared/types').Severity;
+    status: import('../shared/types').IncidentStatus;
+    updated_at: string;
+    environment_name: string;
+  }>;
   generatedAt: string;
 }
 
@@ -326,7 +334,6 @@ function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { me } = useAuth();
   const environments = useMemo(() => me?.environments ?? [], [me]);
   const [selectedEnvId, setSelectedEnvIdState] = useState<string>(() => localStorage.getItem('acp-env') ?? '');
-  const location = useLocation();
 
   useEffect(() => {
     if (selectedEnvId && !environments.some((env) => env.id === selectedEnvId)) {
@@ -340,9 +347,7 @@ function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('acp-env', id);
   }, []);
 
-  const envQuery = selectedEnvId ? `?environmentId=${encodeURIComponent(selectedEnvId)}` : '';
-  const overview = useApi<OverviewData>(me ? '/v1/overview' : null, { intervalMs: 30_000 });
-  const selectedEnv = environments.find((env) => env.id === selectedEnvId) ?? null;
+  const overview = useApi<OverviewData>(me ? '/v1/overview' : null, { intervalMs: 30_000 });  const selectedEnv = environments.find((env) => env.id === selectedEnvId) ?? null;
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       environments,
@@ -358,8 +363,6 @@ function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
   // Clear stale selection when navigating to a page that does not use a global
   // env filter; pages that do use it read the same context.
-  void location;
-  void envQuery;
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 
@@ -389,7 +392,6 @@ function Shell() {
   const { environments, selectedEnvId, setSelectedEnvId, selectedEnv, overview } = useWorkspace();
   const [theme, toggleTheme] = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
   const toast = useToast();
   const pendingApprovals = overview?.totals.pendingApprovals ?? 0;
   const openIncidents = overview?.totals.openIncidents ?? 0;
@@ -400,12 +402,6 @@ function Shell() {
     return null;
   };
 
-  const currentTitle = (() => {
-    if (location.pathname === '/') return 'Operational overview';
-    const item = NAV_ITEMS.find((nav) => nav.to !== '/' && location.pathname.startsWith(nav.to));
-    return item?.label ?? 'Control plane';
-  })();
-
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -414,11 +410,11 @@ function Shell() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            ACP
+            CP
           </div>
           <div>
-            <div className="brand-name">Automation Control Plane</div>
-            <div className="brand-sub">Operations console</div>
+            <div className="brand-name">Control Plane</div>
+            <div className="brand-sub">Automation operations</div>
           </div>
         </div>
         <nav className="nav" aria-label="Main navigation">
@@ -476,7 +472,13 @@ function Shell() {
       <div className="main-col">
         <header className="topbar">
           <div className="topbar-title">
-            {currentTitle} <span>/ {selectedEnv?.name ?? 'All environments'}</span>
+            {selectedEnv ? (
+              <>
+                {selectedEnv.teamName} <span>/ {selectedEnv.name}</span>
+              </>
+            ) : (
+              <>All environments</>
+            )}
           </div>
           <div className="grow" />
           <label className="row-tight small" style={{ gap: 6 }}>

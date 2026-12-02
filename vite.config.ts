@@ -8,7 +8,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': {
+      // Trailing slash matters: without it Vite would proxy the frontend
+      // module request `/api.ts` to the backend, producing a black screen.
+      '/api/': {
         target: 'http://127.0.0.1:4000',
         changeOrigin: false,
       },

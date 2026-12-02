@@ -144,6 +144,18 @@ The first server bundle used tsup with dependencies bundled. pino's CommonJS dyn
 
 Reviewing the pagination cap exposed a real risk: a capped normal sync advanced the watermark past older executions it never fetched, so backlog could be permanently skipped. Fixed with a `backfillBefore` state and the provider's `startedBefore` filter: capped runs walk older pages until complete, then incremental sync resumes. Covered by `tests/integration/sync-backfill.test.ts` (three capped runs ingest three executions with no duplicates).
 
+### 4.14 Development black screen found after delivery
+
+The first user run of `npm run dev` produced a black browser screen. Root cause: Vite's proxy key was `/api`, which also matched the frontend module request `/api.ts`, proxying the source module to Fastify and returning HTML instead of JavaScript. Fixed by proxying only `/api/` (trailing slash). Verified in a browser: `/api.ts` returns `text/javascript`, `/api/health` proxies, and the console renders. This was a real verification gap: production E2E used the built static console and did not exercise Vite's dev proxy. The README now also warns that Windows PowerShell 5.1 does not support `&&`.
+
+### 4.15 Visual redesign after user feedback
+
+The initial console used a generic dark-teal card layout. It was replaced with a monochrome, typography-led control surface: Geist Sans/Geist Mono, black canvas, white primary actions, hairline borders, minimal radii, color reserved for operational state, a single estate-status band, compact attention queue and a full-width failure table. Both dark and light themes are included. Screenshots are in `docs/overview.png` and `docs/overview-light.png`. This is a design improvement, not a substitute for a formal accessibility audit.
+
+### 4.16 Dependency audit
+
+The first `npm ci` reported four advisories, including two critical ones in Vitest's worker tooling. Vitest was upgraded to 5.1.2 and an `overrides` entry pins esbuild to 0.28.2, outside the vulnerable range. `npm audit` now reports **0 vulnerabilities** across production and development dependencies, and the full 121-test suite and E2E suite were rerun after the upgrade.
+
 ---
 
 ## 5. OCX evaluation
@@ -161,6 +173,7 @@ Reviewing the pagination cap exposed a real risk: a capped normal sync advanced 
 - **Secret redaction in tool output** displayed real passwords/signing secrets as `[REDACTED:secret-assignment]`. This is a good security feature but made it ambiguous whether the file contained a placeholder. I verified with Node reading bytes. Human operators should know that displayed redaction is not necessarily file content.
 - **Windows/PowerShell quoting** is hazardous for inline scripts containing `$1`, `&&`, quotes and `<>`. This caused the JSX corruption noted above. File-based `.mjs` repair scripts and the edit tool were reliable.
 - **Long-running disk-heavy installs** (n8n unpack, Playwright) slowed the whole machine and made test timings unstable. One full test run under that contention took 185s and had one failure; the suite was rerun in a quiet state (see section 7).
+- **Verification gap caught by the user:** production-build E2E passed, but the Vite development proxy was not exercised until the user ran `npm run dev`; it returned a black screen. The proxy path collision and visual design were corrected and browser-verified afterward. This is recorded rather than hidden.
 - **No subagents were used.** The task could have parallelized UI/docs/test writes, but the domain coupling and the risk of conflicting edits favored direct work. This was a deliberate orchestration choice, not a tool limitation.
 - **The loaded Vercel plugin context was not applicable.** The deployment target is self-hosted Node/SQLite, not Vercel. Its suggestion to install the Vercel CLI was ignored; no product behavior depends on Vercel. This is a context mismatch rather than an OCX error.
 
@@ -186,7 +199,7 @@ Approximately 60 routes under `/api` and `/api/v1` for auth/setup, environments,
 
 ### Console
 
-Pages: setup/login, overview, environments + detail (connections, capability matrix, sync runs, access, danger zone), workflows + detail (metadata, health, executions, observed history), executions + detail (error evidence, timeline, related, actions, incident grouping), incidents + detail, approvals + action detail, alerts (rules/events/channels/deliveries), reports, audit, settings (profile/tokens, users, teams, approval policies, system). Responsive layout and theme toggle.
+A monochrome, typography-led control surface (Geist Sans/Geist Mono, black/white, hairline borders, minimal radii). Pages: setup/login, overview, environments + detail (connections, capability matrix, sync runs, access, danger zone), workflows + detail (metadata, health, executions, observed history), executions + detail (error evidence, timeline, related, actions, incident grouping), incidents + detail, approvals + action detail, alerts (rules/events/channels/deliveries), reports, audit, settings (profile/tokens, users, teams, approval policies, system). Responsive layout, dark/light themes and screenshots in `docs/`.
 
 ### CLI and ops
 
@@ -206,7 +219,7 @@ npx vitest run
   → 14 files, 121 tests passed (~21s in quiet state)
 
 npx playwright test
-  → 7 tests passed (Chromium, isolated :4200 instance)
+  → 8 tests passed (Chromium, isolated :4200 instance)
 
 npx vitest run --config vitest.perf.config.ts
   → 5 tests passed
@@ -234,7 +247,7 @@ filtered error query             4 ms
 
 ### E2E coverage
 
-Login and CSRF session; overview + sample banner; workflow filtering, detail, metadata and observed history; execution error evidence and timeline; approval separation with two users; approver decision and dispatch failure on a disabled connection; incident note and status transition; alert rules/events; approval policy/system state; tablet width layout.
+Login and CSRF session; overview + sample banner + redesigned status band; workflow filtering, detail, metadata and observed history; execution error evidence and timeline; approval separation with two users; approver decision and dispatch failure on a disabled connection; incident note and status transition; alert rules/events; approval policy/system state; dark/light theme persistence; tablet width layout.
 
 ### Not tested
 
@@ -244,7 +257,7 @@ Login and CSRF session; overview + sample banner; workflow filtering, detail, me
 - Postgres (not implemented).
 - Soak testing over days.
 - Real n8n enterprise scopes/features.
-- Restore via the CLI end-to-end was not executed in this session; the backup/restore functions and restored-file integrity were tested in Vitest. See limitations.
+- Restore via the CLI was executed end-to-end during this session (`npm run backup` → `npm run restore -- <file>`), in addition to the Vitest backup/restore test.
 
 ### Test quality notes
 
@@ -273,7 +286,7 @@ Browser → API; API → provider; API → webhook; operator → audit; database
 - Bounded delivery retries, HMAC signatures for generic webhooks, delivery state honesty.
 - Structured logs with redaction; execution payload storage opt-in, redacted/truncated.
 
-- **Dependency audit:** after upgrading `@fastify/static` to 11.0.0 to remediate published path-traversal/route-guard advisories, `npm audit --omit=dev` reports **0 vulnerabilities**. This is a point-in-time result, not a guarantee.
+- **Dependency audit:** `@fastify/static` was upgraded to 11.0.0 to remediate published path-traversal/route-guard advisories. After the initial release, Vitest was upgraded to 5.1.2 and esbuild was pinned to 0.28.2 (outside a Windows dev-server advisory range). `npm audit` reports **0 vulnerabilities** across production and development dependencies. This is a point-in-time result, not a guarantee.
 
 ### Security tests performed
 

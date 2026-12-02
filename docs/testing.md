@@ -43,7 +43,9 @@ Environment: Windows 11, Node **v24.14.1**, npm 11.11.0, SQLite via better-sqlit
 | --- | --- | --- |
 | TypeScript (server/web/e2e) | `npm run typecheck` | **passed** |
 | Vitest | `npx vitest run` | **14 files / 121 tests passed**, ~21s |
-| E2E | `npx playwright test` | **7 tests passed**, Chromium, isolated :4200 instance |
+| E2E | `npx playwright test` | **8 tests passed**, Chromium, isolated :4200 instance |
+| Development mode | `npm run dev` + browser/Playwright | **verified** after proxy fix; `/api.ts` served as JavaScript, `/api/*` proxied; console renders |
+| Dependency audit | `npm audit` | **0 vulnerabilities** (production and development) after Vitest 5.1.2 and esbuild override |
 | Backup/restore CLI | `npm run backup` then `npm run restore -- <file>` | **passed**; integrity checked, schema migrations verified, row counts printed |
 | Production boot | `node dist/server/index.js` with `NODE_ENV=production` | **passed**; health 200, static console 200, setup without token 403, setup with token 201 |
 | Build | `npm run build` | **passed**; console ~450 KB JS / 20 KB CSS (gzip 126/5 KB) |

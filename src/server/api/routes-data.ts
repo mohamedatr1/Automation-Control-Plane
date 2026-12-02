@@ -377,6 +377,25 @@ export async function registerDataRoutes(app: FastifyInstance, ctx: AppContext):
             .get(...envIds) as { c: number }
         ).c
       : 0;
+    const openIncidentList = envIds.length
+      ? (ctx.db
+          .prepare(
+            `SELECT i.id, i.title, i.severity, i.status, i.updated_at, e.name AS environment_name
+             FROM incidents i JOIN environments e ON e.id = i.environment_id
+             WHERE i.environment_id IN (${envIds.map(() => '?').join(',')})
+               AND i.status IN ('open','acknowledged','investigating','mitigated')
+             ORDER BY CASE i.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+                      i.updated_at DESC LIMIT 5`,
+          )
+          .all(...envIds) as Array<{
+          id: string;
+          title: string;
+          severity: string;
+          status: string;
+          updated_at: string;
+          environment_name: string;
+        }>)
+      : [];
     const pendingApprovals = envIds.length
       ? (
           ctx.db
@@ -411,6 +430,7 @@ export async function registerDataRoutes(app: FastifyInstance, ctx: AppContext):
       },
       recentFailures,
       pendingApprovalRequests: actions,
+      openIncidentList,
       generatedAt: nowIso(),
     };
   });
