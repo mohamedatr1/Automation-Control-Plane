@@ -79,6 +79,14 @@ Set `APP_ORIGIN` to the external HTTPS URL. When behind a proxy, also set `TRUST
 - **Credentials fail after restore** — the backup was restored without the matching `APP_ENCRYPTION_KEY`/`APP_ENCRYPTION_KEYS`. Restore the key or the credential must be re-entered.
 - **Backup integrity failure** — do not use that backup; investigate disk health and take a new backup. The command verifies the copy before reporting success.
 
+## UI and browser
+
+- **Black screen at `localhost:5173`** — confirm the Vite proxy uses `/api/`, not `/api`; the shorter prefix captures the frontend module `/api.ts`. Clear `node_modules/.vite` and restart if the old proxy config is cached. Open **5173** for development, **4000** only after `npm run build && npm start`.
+- **Requests to `/api.ts` return HTML** — the same proxy collision. Fix `vite.config.ts` and restart Vite.
+- **Fonts look like a fallback** — check the browser console for CSP `font-src` errors. The server permits `self` and `data:` fonts.
+- **Typing in a dialog jumps to the close button** — fixed in 1.0.0; ensure the browser is not running an older cached bundle (`Ctrl+Shift+R`). Modal focus is applied only when the dialog opens and prefers the first form control.
+- **Create environment does nothing** — the button is disabled until a team, name and team ID are present; use **Environments** in the sidebar. The API returns 201 on success and 403 if the user is not a team owner/admin.
+
 ## Still stuck?
 
 Collect: version, `/api/health`, `/api/v1/system/status`, relevant audit entries, the connection status detail, sync run stats/error, and a request ID from the error envelope. Redact secrets and execution data before sharing.

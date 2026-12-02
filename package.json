@@ -20,6 +20,7 @@
     "migrate": "tsx src/server/cli/migrate.ts",
     "seed:demo": "tsx src/server/cli/seed-demo.ts",
     "verify:audit": "tsx src/server/cli/verify-audit.ts",
+    "bundle": "node scripts/generate-project-bundle.mjs",
     "backup": "tsx src/server/cli/backup.ts",
     "restore": "tsx src/server/cli/restore.ts",
     "test": "vitest run",

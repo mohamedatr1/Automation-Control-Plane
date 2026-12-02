@@ -124,6 +124,21 @@ npm run test:e2e     # isolated E2E instance on :4200
 
 In development open **http://localhost:5173**, not the API port. The Vite server proxies `/api/` to Fastify and serves the React modules.
 
+## Single-file source bundle for review / LLM context
+
+```bash
+npm run bundle
+```
+
+Writes `all_project.md` at the repository root: every source file, test, migration, doc, config and CI workflow in one Markdown file, with a table of contents and safely lengthened code fences. It excludes `node_modules`, build output, runtime data, backups, archives, caches, test artifacts, `.env`, logs and binary images. `package-lock.json` is excluded by default; add `--include-lock`:
+
+```bash
+node scripts/generate-project-bundle.mjs --include-lock
+node scripts/generate-project-bundle.mjs --output review/all_project.md
+```
+
+The script is `scripts/generate-project-bundle.mjs`. Generated output is git-ignored.
+
 ## Repository layout
 
 ```
@@ -142,6 +157,7 @@ src/web/                    React operations console
 src/shared/types.ts         API wire types shared by server and console
 tests/                      unit, integration, API, provider, perf, e2e
 docs/                       architecture, configuration, deployment, security…
+scripts/                    project bundle generator and developer utilities
 ```
 
 ## Security posture (summary)

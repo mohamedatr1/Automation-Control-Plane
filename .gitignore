@@ -12,5 +12,6 @@ playwright-report/
 coverage/
 .tmp/
 .vite/
+all_project.md
 .tmp-*
 *.pid

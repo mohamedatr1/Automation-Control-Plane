@@ -35,7 +35,10 @@ All notable changes are documented here. This project follows semantic versionin
 
 - Replaced the initial card-heavy dark theme with a monochrome, typography-led control surface using Geist Sans/Geist Mono, hairline borders and color reserved for operational state.
 - Rebuilt the overview around an estate-status band, a compact attention queue, environment health and a full-width failure table.
-- Added dark and light themes and screenshots in `docs/`.
+- Added dark and light themes and the screenshot `docs/overview.png`.
+- Fixed modal focus being stolen on every keystroke; initial focus now targets the first form control.
+- Added Environments to primary navigation and verified the complete create-environment journey.
+- Allowed locally bundled data-URI fonts under CSP without permitting remote font origins.
 
 ### Known limitations
 

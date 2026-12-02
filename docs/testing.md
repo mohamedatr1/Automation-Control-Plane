@@ -32,7 +32,7 @@ The E2E runner boots `src/server/cli/e2e-server.ts`, which creates a fresh `data
 | `tests/integration/backup.test.ts` | Online backup integrity, committed rows/migrations in copy, restore-to-fresh-file, credential envelope preservation. |
 | `tests/api/auth.test.ts` | Session + CSRF, authorization at API boundary, cross-team leakage, read-only token enforcement, account lockout, admin-only system/audit endpoints, audit verification. |
 | `tests/provider/n8n.test.ts` | Controlled fixture server: pagination, 401, 429, no retry of mutations, retry response semantics, execution detail, publish activation, legacy fallback, capability honesty, bounded timeout, connection test. |
-| `tests/e2e/control-plane.spec.ts` | Login, overview/sample banner, workflow filters/detail/history, execution evidence/timeline, approval separation as two users, incident note/status, alert rules/events, policy/system settings, tablet layout. |
+| `tests/e2e/control-plane.spec.ts` | Login, overview/sample banner/status band, workflow filters/detail/history, execution evidence/timeline, approval separation as two users, incident note/status, alert rules/events, policy/system settings, environment creation with focus-stability assertion, dark/light theme persistence, tablet layout. |
 | `tests/perf/performance.test.ts` | 200 workflows / 20,000 executions: list, environment health, batch health, 30-day report, filtered query. |
 
 ## Latest local results

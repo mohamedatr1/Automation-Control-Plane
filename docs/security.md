@@ -40,7 +40,7 @@
 - All SQL uses prepared statements with bound parameters. Dynamic `IN` lists are generated from fixed counts, never interpolated values.
 - LIKE searches escape `%`, `_` and `\` and use an explicit `ESCAPE` clause.
 - The React console renders provider text as text, never `dangerouslySetInnerHTML`. Slack payloads escape `&`, `<`, `>`.
-- Content-Security-Policy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'`. Styles need inline because React style props are used; no inline scripts are allowed.
+- Content-Security-Policy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`. Styles need inline because React style props are used; no inline scripts are allowed. Fonts are bundled locally and may be emitted as data URIs by the build.
 - Security headers include nosniff, frame denial, referrer policy, permissions policy and HSTS when cookies are secure.
 
 ## SSRF and outbound requests
