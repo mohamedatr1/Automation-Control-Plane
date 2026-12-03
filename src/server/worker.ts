@@ -12,6 +12,7 @@ import {
   failJob,
   heartbeatJob,
   jobStats,
+  recoverExpiredJobs,
   type JobRow,
 } from './services/jobs.js';
 import { runConnectionSync, recoverInterruptedSyncRuns } from './services/sync.js';
@@ -26,7 +27,7 @@ import {
   reconcileAcceptedActions,
   recoverStuckActions,
 } from './services/actions.js';
-import { applyRetention } from './services/retention.js';
+import { applyRetention, pruneSyncRuns } from './services/retention.js';
 import { buildAdapter, providerCapabilities } from './providers/index.js';
 import { recordAudit } from './services/audit.js';
 import { cleanupExpiredSessions } from './auth/sessions.js';
@@ -71,10 +72,17 @@ export class Worker {
     if (this.running) return;
     this.running = true;
     const recovered = recoverInterruptedSyncRuns(this.ctx);
+    const expiredJobs = recoverExpiredJobs(this.ctx.db);
     const stuckActions = recoverStuckActions(this.ctx);
     const stuckNotifications = recoverStuckNotifications(this.ctx);
     this.ctx.log.info(
-      { recoveredSyncs: recovered, stuckActions, stuckNotifications, workerId: WORKER_ID },
+      {
+        recoveredSyncs: recovered,
+        expiredJobs: expiredJobs.requeued + expiredJobs.dead,
+        stuckActions,
+        stuckNotifications,
+        workerId: WORKER_ID,
+      },
       'worker starting',
     );
     setSetting(this.ctx.db, 'worker_heartbeat', nowIso());
@@ -146,11 +154,18 @@ export class Worker {
       if (now - this.lastMaintenanceAt > 5 * 60_000) {
         this.lastMaintenanceAt = now;
         const recoveredSyncs = recoverInterruptedSyncRuns(ctx);
+        const expiredJobs = recoverExpiredJobs(ctx.db);
         const stuckActions = recoverStuckActions(ctx);
         const stuckNotifications = recoverStuckNotifications(ctx);
-        if (recoveredSyncs + stuckActions + stuckNotifications > 0) {
+        if (recoveredSyncs + expiredJobs.requeued + expiredJobs.dead + stuckActions + stuckNotifications > 0) {
           ctx.log.warn(
-            { recoveredSyncs, stuckActions, stuckNotifications },
+            {
+              recoveredSyncs,
+              requeuedJobs: expiredJobs.requeued,
+              deadJobs: expiredJobs.dead,
+              stuckActions,
+              stuckNotifications,
+            },
             'recovered interrupted operations',
           );
         }
@@ -297,9 +312,17 @@ export class Worker {
           break;
         }
         case 'retention.apply': {
+          const prunedSyncRuns = pruneSyncRuns(ctx);
           const result = applyRetention(ctx);
-          if (result.executionsDeleted + result.notificationsDeleted + result.jobsPruned + result.sessionsCleaned > 0) {
-            ctx.log.info({ ...result }, 'retention applied');
+          if (
+            result.executionsDeleted +
+              result.notificationsDeleted +
+              result.jobsPruned +
+              result.sessionsCleaned +
+              prunedSyncRuns >
+            0
+          ) {
+            ctx.log.info({ ...result, prunedSyncRuns }, 'retention applied');
           }
           break;
         }

@@ -174,12 +174,31 @@ describe('authentication and server-enforced authorization', () => {
       lastStatus = response.statusCode;
       if (i < 8) expect(response.statusCode).toBe(401);
     }
-    expect(lastStatus).toBe(429);
+    expect(lastStatus).toBe(401);
     const row = h.ctx.db
       .prepare('SELECT failed_login_count, locked_until FROM users WHERE id = ?')
       .get(victim.user.id) as { failed_login_count: number; locked_until: string | null };
     expect(row.failed_login_count).toBeGreaterThanOrEqual(8);
     expect(row.locked_until).not.toBeNull();
+  });
+
+  it('treats archived environments as inaccessible by direct id', async () => {
+    const session = await login(h.admin.email);
+    h.ctx.db
+      .prepare('UPDATE environments SET archived_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), h.environment.id);
+    const environment = await app.inject({
+      method: 'GET',
+      url: `/api/v1/environments/${h.environment.id}`,
+      headers: { cookie: session.cookie },
+    });
+    expect(environment.statusCode).toBe(404);
+    const connections = await app.inject({
+      method: 'GET',
+      url: `/api/v1/environments/${h.environment.id}/connections`,
+      headers: { cookie: session.cookie },
+    });
+    expect(connections.statusCode).toBe(404);
   });
 
   it('requires an administrator for system status and audit verification', async () => {

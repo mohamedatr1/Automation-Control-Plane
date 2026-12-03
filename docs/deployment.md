@@ -92,7 +92,7 @@ sudo systemctl enable --now automation-control-plane
 curl -fsS http://127.0.0.1:4000/api/health
 ```
 
-The process writes `data/acp.pid` and refuses to start if another live process owns the same working directory. Do not run two writers against one SQLite file.
+The process writes `data/acp.pid` relative to the working directory and refuses to start if another live process owns the same working directory. Do not run two writers against one SQLite file. Two independent instances with different databases must use separate working directories (or set `ACP_ALLOW_MULTI_PROCESS=true` only when you understand the implication).
 
 ## 4. TLS reverse proxy
 

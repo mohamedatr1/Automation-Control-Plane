@@ -20,6 +20,10 @@ const tagSchema = z.union([
   z.object({ name: z.string() }).passthrough().transform((t) => t.name),
 ]);
 
+const timestampSchema = z
+  .string()
+  .refine((v) => Number.isFinite(Date.parse(v)), 'timestamp must be a valid ISO date');
+
 export const n8nWorkflowSchema = z
   .object({
     id: idSchema,
@@ -27,8 +31,8 @@ export const n8nWorkflowSchema = z
     active: z.boolean().optional(),
     activeVersionId: z.string().nullable().optional(),
     isArchived: z.boolean().optional(),
-    createdAt: z.string().nullable().optional(),
-    updatedAt: z.string().nullable().optional(),
+    createdAt: timestampSchema.nullable().optional(),
+    updatedAt: timestampSchema.nullable().optional(),
     versionId: z.string().nullable().optional(),
     nodes: z.array(nodeSchema).optional(),
     connections: z.unknown().optional(),
@@ -43,9 +47,9 @@ export const n8nExecutionSchema = z
     status: z.string().optional(),
     finished: z.boolean().optional(),
     mode: z.string().nullable().optional(),
-    startedAt: z.string().nullable().optional(),
-    stoppedAt: z.string().nullable().optional(),
-    waitTill: z.string().nullable().optional(),
+    startedAt: timestampSchema.nullable().optional(),
+    stoppedAt: timestampSchema.nullable().optional(),
+    waitTill: timestampSchema.nullable().optional(),
     retryOf: z.union([z.string(), z.number()]).nullable().optional(),
     retrySuccessId: z.union([z.string(), z.number()]).nullable().optional(),
     data: z.unknown().optional(),
@@ -174,6 +178,10 @@ export function extractExecutionError(data: unknown): import('./types.js').Provi
       httpCode: null,
     };
   }
+  // n8n redaction replaces the error object with an empty placeholder. Do not
+  // turn "redacted" into a fabricated generic error; treat it as missing so the
+  // caller can decide whether revealing data is permitted.
+  if (Object.keys(error).length === 0) return null;
   const node = asRecord(error.node);
   const lastNode = resultData?.lastNodeExecuted;
   const message =

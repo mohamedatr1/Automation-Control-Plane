@@ -15,3 +15,6 @@ coverage/
 all_project.md
 .tmp-*
 *.pid
+
+n8n-*.png
+all_project_aut.md

@@ -32,27 +32,33 @@ const BLOCKED_V4: Array<[string, number]> = [
   ['240.0.0.0', 4],
 ];
 
+const BLOCKED_V6 = new net.BlockList();
+// IPv6 transition/prefix ranges that can encode arbitrary IPv4 destinations.
+// Blocking all of them when private-network access is disabled is deliberate:
+// public IPv4-mapped URLs are not a supported provider target.
+BLOCKED_V6.addSubnet('::', 128, 'ipv6');
+BLOCKED_V6.addAddress('::1', 'ipv6');
+BLOCKED_V6.addSubnet('::ffff:0:0', 96, 'ipv6'); // IPv4-mapped
+BLOCKED_V6.addSubnet('64:ff9b::', 96, 'ipv6'); // NAT64
+BLOCKED_V6.addSubnet('2001::', 32, 'ipv6'); // Teredo
+BLOCKED_V6.addSubnet('2001:db8::', 32, 'ipv6'); // documentation
+BLOCKED_V6.addSubnet('2002::', 16, 'ipv6'); // 6to4
+BLOCKED_V6.addSubnet('fc00::', 7, 'ipv6'); // unique local
+BLOCKED_V6.addSubnet('fe80::', 10, 'ipv6'); // link local
+BLOCKED_V6.addSubnet('ff00::', 8, 'ipv6'); // multicast
+
 export function isPrivateOrReservedAddress(ip: string): boolean {
-  const family = net.isIP(ip);
+  const bare = ip.replace(/^\[|\]$/g, '');
+  const family = net.isIP(bare);
   if (family === 4) {
-    const value = ipv4ToInt(ip);
+    const value = ipv4ToInt(bare);
     return BLOCKED_V4.some(([base, bits]) => {
       const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
       return (value & mask) === (ipv4ToInt(base) & mask);
     });
   }
   if (family === 6) {
-    const normalized = ip.toLowerCase();
-    if (normalized === '::' || normalized === '::1') return true;
-    if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) return true;
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
-    if (normalized.startsWith('ff')) return true;
-    if (normalized.startsWith('::ffff:')) {
-      const v4 = normalized.slice('::ffff:'.length);
-      if (net.isIP(v4) === 4) return isPrivateOrReservedAddress(v4);
-    }
-    if (normalized.startsWith('2001:db8')) return true;
-    return false;
+    return BLOCKED_V6.check(bare, 'ipv6');
   }
   return true;
 }

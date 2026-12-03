@@ -8,12 +8,11 @@ The adapter was implemented against the **official n8n public API OpenAPI specif
 | --- | --- | --- |
 | List workflows (cursor pagination) | `GET /api/v1/workflows` | `workflow:list` |
 | Read one workflow (for confirmation) | `GET /api/v1/workflows/{id}` | `workflow:read` |
-| List executions (cursor, startedAfter) | `GET /api/v1/executions` | `execution:list` |
+| List executions (cursor; time filters when supported) | `GET /api/v1/executions` | `execution:list` |
 | Read execution detail | `GET /api/v1/executions/{id}?includeData=true` | `execution:read` |
 | Retry | `POST /api/v1/executions/{id}/retry` `{loadWorkflow}` | `execution:retry` |
 | Publish / unpublish (current) | `POST /api/v1/workflows/{id}/publish` and `/unpublish` | `workflow:activate` |
 | Activate / deactivate (legacy) | `POST /api/v1/workflows/{id}/activate` and `/deactivate` | `workflow:activate` |
-| Legacy fallback | `PUT /api/v1/workflows/{id}` `{active}` | `workflow:update` |
 
 Authentication: `X-N8N-API-KEY: <key>`. Create the key in n8n under **Settings → n8n API**. n8n scopes are selected when creating the key; a key missing a scope produces a `403`, which the control plane reports as a provider error without pretending the operation succeeded.
 
@@ -52,7 +51,11 @@ n8n renamed activation to publish/unpublish in newer releases. The adapter tries
 
 1. `POST /workflows/{id}/publish` (activate) or `/unpublish` (deactivate).
 2. On `404/405`: `POST /workflows/{id}/activate` or `/deactivate`.
-3. On `404/405`: `PUT /workflows/{id}` with `{active: true|false}` for older servers.
+
+It deliberately does **not** fall back to a partial `PUT /workflows/{id}` body:
+on servers where that endpoint expects a full workflow, a partial body could
+destroy nodes or connections. If neither activation endpoint exists, the action
+is reported as unsupported.
 
 A successful mutation is **not** reported as completed until `GET /workflows/{id}` confirms the desired state. The accepted mechanism is stored in the action result and capability display.
 
@@ -90,3 +93,5 @@ A controlled fixture is **not proof of a live integration**. Claims of a live n8
 - Workflow tags come from the workflow listing when the server includes them; otherwise provider tags may be empty. Operator tags are separate and always preserved.
 - Execution retention at the n8n side determines how far back synchronization can see. Set `SYNC_EXECUTION_LOOKBACK_DAYS` within the provider's retention window.
 - `includeData` may be redacted or omitted by n8n for oversized or restricted executions. The control plane records "detail unavailable" rather than inventing an error.
+- Execution time filters (`startedAfter`/`startedBefore`) exist on some n8n releases and are rejected by others (2.17.3 rejects them). The adapter probes support once per run. When unsupported, it pages through executions and applies the time window locally; a capped traversal stores a resume cursor.
+- If n8n's redaction policy removes the error object, the control plane records the detail as unavailable. Set `N8N_REVEAL_EXECUTION_DATA=true` (and grant `execution:reveal`) only if policy permits reading revealed execution data; a 403 from the reveal request is detected and not retried for every execution.

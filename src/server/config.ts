@@ -63,6 +63,7 @@ const envSchema = z.object({
   DEFAULT_CONSECUTIVE_FAILURES: int(3, 1, 50),
   DEFAULT_FAILURE_RATE_PERCENT: int(25, 1, 100),
   DEFAULT_ALERT_COOLDOWN_MINUTES: int(30, 1, 1440),
+  N8N_REVEAL_EXECUTION_DATA: bool(false),
   DEMO_MODE: bool(false),
   MIGRATIONS_DIR: z.string().optional(),
   STATIC_DIR: z.string().optional(),
@@ -120,6 +121,14 @@ export type AppConfig = {
     consecutiveFailures: number;
     failureRatePercent: number;
     cooldownMinutes: number;
+  };
+  n8n: {
+    /**
+     * Opt-in: ask n8n to reveal execution data when its policy-redacted
+     * response omits the error object. Requires the execution:reveal scope.
+     * Default false because the revealed payload may contain sensitive data.
+     */
+    revealExecutionData: boolean;
   };
   demoMode: boolean;
   migrationsDir: string;
@@ -264,6 +273,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       consecutiveFailures: e.DEFAULT_CONSECUTIVE_FAILURES,
       failureRatePercent: e.DEFAULT_FAILURE_RATE_PERCENT,
       cooldownMinutes: e.DEFAULT_ALERT_COOLDOWN_MINUTES,
+    },
+    n8n: {
+      revealExecutionData: e.N8N_REVEAL_EXECUTION_DATA,
     },
     demoMode: e.DEMO_MODE,
     migrationsDir: path.resolve(e.MIGRATIONS_DIR ?? path.join(root, 'migrations')),

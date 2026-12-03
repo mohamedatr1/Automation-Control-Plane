@@ -238,7 +238,9 @@ export function reportOverview(
 
 function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  const raw = String(value);
+  // Neutralise spreadsheet formula injection before CSV quoting.
+  const str = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
   return str;
 }

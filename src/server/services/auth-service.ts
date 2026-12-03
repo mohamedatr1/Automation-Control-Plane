@@ -158,7 +158,7 @@ export function login(
       targetId: row.id,
       metadata: { reason: 'inactive' },
     });
-    throw errors.unauthorized('This account is disabled');
+    throw errors.unauthorized('Invalid email or password');
   }
   if (row.locked_until && row.locked_until > now) {
     recordAudit(ctx.db, failActor, 'auth.login_blocked', {
@@ -166,7 +166,7 @@ export function login(
       targetId: row.id,
       metadata: { lockedUntil: row.locked_until },
     });
-    throw errors.rateLimited('Account temporarily locked after repeated failed logins');
+    throw errors.unauthorized('Invalid email or password');
   }
   if (!verifyPassword(password, row.password_hash)) {
     const failed = row.failed_login_count + 1;

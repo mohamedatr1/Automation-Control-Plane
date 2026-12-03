@@ -50,12 +50,13 @@ Key rotation outline: add the old key under `APP_ENCRYPTION_KEYS`, set `APP_ENCR
 | `SYNC_OVERLAP_MINUTES` | `15` | Re-fetch overlap to absorb late/out-of-order executions. |
 | `SYNC_EXECUTION_LOOKBACK_DAYS` | `30` | Backfill floor for executions. |
 | `SYNC_PAGE_LIMIT` | `100` | Provider page size (1–250). |
-| `SYNC_MAX_EXECUTION_PAGES` | `100` | Per-run execution page cap. A capped run schedules a backfill from the oldest fetched execution instead of advancing past unfetched history. |
+| `SYNC_MAX_EXECUTION_PAGES` | `100` | Per-run execution page cap. A capped run stores a resume cursor instead of advancing past unfetched history. |
 | `SYNC_MAX_WORKFLOW_PAGES` | `200` | Per-run workflow page cap; a capped run is partial and never marks workflows missing. |
 | `PROVIDER_TIMEOUT_MS` | `15000` | Per-request timeout (minimum 1000). |
 | `PROVIDER_MIN_REQUEST_INTERVAL_MS` | `120` | Client-side spacing between provider calls. |
 | `SYNC_ERROR_DETAIL_LIMIT` | `20` | Maximum per-execution detail fetches per sync run. |
 | `STORE_EXECUTION_DATA` | `false` | Store redacted/truncated execution data payloads. Off by default because payloads may contain customer data. |
+| `N8N_REVEAL_EXECUTION_DATA` | `false` | If an n8n instance policy-redacts execution detail and omits the error object, retry once with `redactExecutionData=false`. Requires the `execution:reveal` API-key scope. Keep off unless error diagnostics justify revealing payloads. |
 | `EXECUTION_DATA_MAX_BYTES` | `16384` | Byte cap for stored/truncated payloads. |
 
 ## Worker and retention

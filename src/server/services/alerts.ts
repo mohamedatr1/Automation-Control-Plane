@@ -587,9 +587,17 @@ export function evaluateAlerts(
   const rules = (
     options.environmentId
       ? (ctx.db
-          .prepare('SELECT * FROM alert_rules WHERE is_enabled = 1 AND environment_id = ?')
+          .prepare(
+            `SELECT r.* FROM alert_rules r JOIN environments e ON e.id = r.environment_id
+             WHERE r.is_enabled = 1 AND r.environment_id = ? AND e.archived_at IS NULL`,
+          )
           .all(options.environmentId) as AlertRuleRow[])
-      : (ctx.db.prepare('SELECT * FROM alert_rules WHERE is_enabled = 1').all() as AlertRuleRow[])
+      : (ctx.db
+          .prepare(
+            `SELECT r.* FROM alert_rules r JOIN environments e ON e.id = r.environment_id
+             WHERE r.is_enabled = 1 AND e.archived_at IS NULL`,
+          )
+          .all() as AlertRuleRow[])
   );
   const result: AlertEvaluationResult = {
     rulesEvaluated: 0,

@@ -143,6 +143,12 @@ export function updateUser(
   return serializeUser(ctx, getUserById(ctx, userId)!);
 }
 
+function revokeUserTokens(db: AppContext['db'], userId: string): number {
+  return db
+    .prepare('UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
+    .run(nowIso(), userId).changes;
+}
+
 export function resetUserPassword(
   ctx: AppContext,
   actor: AuditActor,
@@ -159,10 +165,11 @@ export function resetUserPassword(
     .prepare('UPDATE users SET password_hash = ?, failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?')
     .run(hashPassword(newPassword), nowIso(), userId);
   destroyUserSessions(ctx.db, userId);
+  const tokensRevoked = revokeUserTokens(ctx.db, userId);
   recordAudit(ctx.db, actor, 'user.password_reset', {
     targetType: 'user',
     targetId: userId,
-    metadata: { sessionsRevoked: true },
+    metadata: { sessionsRevoked: true, tokensRevoked },
   });
 }
 
@@ -183,10 +190,11 @@ export function changeOwnPassword(
   ctx.db
     .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
     .run(hashPassword(newPassword), nowIso(), user.id);
+  const tokensRevoked = revokeUserTokens(ctx.db, user.id);
   recordAudit(ctx.db, actor, 'user.password_changed', {
     targetType: 'user',
     targetId: user.id,
-    metadata: {},
+    metadata: { tokensRevoked },
   });
 }
 

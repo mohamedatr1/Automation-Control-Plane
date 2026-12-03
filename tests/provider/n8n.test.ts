@@ -4,8 +4,6 @@ import { N8nAdapter, normalizeN8nBaseUrl } from '../../src/server/providers/n8n'
 import { testConfig } from '../helpers/harness';
 import { AppError } from '../../src/server/lib/errors';
 
-const config = testConfig();
-
 const workflow = (id: string, active = true): MockWorkflow => ({
   id,
   name: `Workflow ${id}`,
@@ -44,7 +42,11 @@ const execution = (id: string, status: string): MockExecution => ({
       : {},
 });
 
-function adapter(server: MockN8nServer, overrides: { timeoutMs?: number; minIntervalMs?: number } = {}) {
+function adapter(
+  server: MockN8nServer,
+  overrides: { timeoutMs?: number; minIntervalMs?: number } = {},
+  env: Record<string, string> = {},
+) {
   return new N8nAdapter(
     {
       id: 'test',
@@ -55,7 +57,7 @@ function adapter(server: MockN8nServer, overrides: { timeoutMs?: number; minInte
       minRequestIntervalMs: overrides.minIntervalMs ?? 0,
       allowPrivateNetwork: true,
     },
-    config,
+    testConfig(env),
   );
 }
 
@@ -89,6 +91,31 @@ describe('n8n adapter against the public API contract (controlled fixture server
     expect(second.data.map((w) => w.id)).toEqual(['wf-3']);
     expect(second.nextCursor).toBeNull();
     expect(second.data[0]!.active).toBe(false);
+  });
+
+  it('does not send time-range filters that n8n 2.x rejects', async () => {
+    server = new MockN8nServer({
+      pageSize: 10,
+      workflows: [workflow('wf-1')],
+      executions: [execution('9001', 'error')],
+      strictExecutionListQuery: true,
+    });
+    await server.start();
+    const api = adapter(server);
+    const supported = await api.supportsExecutionTimeFilters();
+    expect(supported).toBe(false);
+    const page = await api.listExecutions({
+      limit: 10,
+      startedAfter: '2026-01-01T00:00:00.000Z',
+      startedBefore: '2026-03-01T00:00:00.000Z',
+    });
+    expect(page.data.map((e) => e.id)).toEqual(['9001']);
+    const listRequests = server.requests.filter(
+      (r) => r.url.includes('/executions?') && r.url.includes('limit=10'),
+    );
+    expect(listRequests.length).toBeGreaterThan(0);
+    expect(listRequests.every((r) => !r.url.includes('startedAfter'))).toBe(true);
+    expect(listRequests.every((r) => !r.url.includes('startedBefore'))).toBe(true);
   });
 
   it('maps 401 to an authentication error', async () => {
@@ -140,7 +167,7 @@ describe('n8n adapter against the public API contract (controlled fixture server
     expect(server.retryCalls).toBe(1);
   });
 
-  it('extracts execution error detail through includeData', async () => {
+  it('extracts execution error detail through the instance redaction policy', async () => {
     server = new MockN8nServer({
       workflows: [workflow('wf-1')],
       executions: [execution('9001', 'error')],
@@ -151,6 +178,41 @@ describe('n8n adapter against the public API contract (controlled fixture server
     expect(exec.error?.message).toBe('401 Unauthorized');
     expect(exec.error?.nodeName).toBe('HTTP');
     expect(exec.error?.httpCode).toBe(401);
+    const detailRequest = server.requests.find((r) => r.url.includes('/executions/9001'));
+    expect(detailRequest?.url).toContain('includeData=true');
+    expect(detailRequest?.url).not.toContain('redactExecutionData=false');
+  });
+
+  it('reveals execution data only when explicitly enabled', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1')],
+      executions: [execution('9001', 'error')],
+      redactErrorUnlessRevealed: true,
+    });
+    await server.start();
+    const api = adapter(server, {}, { N8N_REVEAL_EXECUTION_DATA: 'true' });
+    const exec = await api.getExecution('9001');
+    expect(exec.error?.message).toBe('401 Unauthorized');
+    const detailRequests = server.requests.filter((r) => r.url.includes('/executions/9001'));
+    expect(detailRequests).toHaveLength(2);
+    expect(detailRequests[1]?.url).toContain('redactExecutionData=false');
+  });
+
+  it('falls back when reveal is forbidden and does not retry it per execution', async () => {
+    server = new MockN8nServer({
+      workflows: [workflow('wf-1')],
+      executions: [execution('9001', 'error')],
+      redactErrorUnlessRevealed: true,
+      revealBehavior: 'forbidden',
+    });
+    await server.start();
+    const api = adapter(server, {}, { N8N_REVEAL_EXECUTION_DATA: 'true' });
+    const first = await api.getExecution('9001');
+    expect(first.error).toBeNull();
+    const second = await api.getExecution('9001');
+    expect(second.error).toBeNull();
+    const revealRequests = server.requests.filter((r) => r.url.includes('redactExecutionData=false'));
+    expect(revealRequests).toHaveLength(1);
   });
 
   it('activates via publish and confirms by reading the workflow back', async () => {

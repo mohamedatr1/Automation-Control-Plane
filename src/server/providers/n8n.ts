@@ -52,6 +52,8 @@ export class N8nAdapter implements ProviderAdapter {
   readonly label = 'n8n';
   private readonly http: JsonHttpClient;
   private readonly apiBase: string;
+  private timeFilterSupport: boolean | null = null;
+  private revealUnavailable = false;
 
   constructor(
     private readonly connection: ProviderConnection,
@@ -70,6 +72,24 @@ export class N8nAdapter implements ProviderAdapter {
         connectTimeoutMs: connection.timeoutMs,
       }),
     });
+    this.revealExecutionData = config.n8n.revealExecutionData;
+  }
+
+  private readonly revealExecutionData: boolean;
+
+  /**
+   * n8n changed execution time-filter support across releases. Probe once per
+   * adapter instance with a harmless query instead of guessing. A 400 means
+   * the parameter is unknown; other statuses mean the query shape is accepted
+   * (authorization errors surface on the real call).
+   */
+  async supportsExecutionTimeFilters(): Promise<boolean> {
+    if (this.timeFilterSupport !== null) return this.timeFilterSupport;
+    const res = await this.http.request('GET', 'executions', {
+      query: { limit: 1, startedAfter: '1970-01-01T00:00:00.000Z' },
+    });
+    this.timeFilterSupport = res.status !== 400;
+    return this.timeFilterSupport;
   }
 
   getApiBase(): string {
@@ -165,17 +185,25 @@ export class N8nAdapter implements ProviderAdapter {
     limit: number;
     workflowId?: string;
     status?: string;
+    /** Used only when the instance accepts these parameters. */
     startedAfter?: string;
     startedBefore?: string;
   }): Promise<ProviderPage<ProviderExecution>> {
+    if (
+      this.timeFilterSupport === null &&
+      (params.startedAfter !== undefined || params.startedBefore !== undefined)
+    ) {
+      await this.supportsExecutionTimeFilters();
+    }
+    const useTimeFilters = this.timeFilterSupport === true;
     const res = await this.http.request('GET', 'executions', {
       query: {
         limit: params.limit,
         cursor: params.cursor,
         workflowId: params.workflowId,
         status: params.status,
-        startedAfter: params.startedAfter,
-        startedBefore: params.startedBefore,
+        startedAfter: useTimeFilters ? params.startedAfter : undefined,
+        startedBefore: useTimeFilters ? params.startedBefore : undefined,
       },
     });
     if (res.status === 403) {
@@ -196,17 +224,50 @@ export class N8nAdapter implements ProviderAdapter {
   }
 
   async getExecution(id: string): Promise<ProviderExecution> {
-    let res = await this.http.request('GET', `executions/${encodeURIComponent(id)}`, {
-      query: { includeData: true, redactExecutionData: true },
-    });
-    if (res.status === 400) {
-      // Oversized execution data: retry without payload. Error metadata is
-      // unavailable in that case, but the execution state is still real.
-      res = await this.http.request('GET', `executions/${encodeURIComponent(id)}`);
-    }
+    const path = `executions/${encodeURIComponent(id)}`;
+    const fetchDetail = async (query?: Record<string, string | number | boolean | undefined>) => {
+      try {
+        return await this.http.request('GET', path, { query });
+      } catch (err) {
+        // The provider may legitimately return an oversized payload. Fall back
+        // to metadata only rather than failing the whole execution read.
+        if (
+          err instanceof AppError &&
+          err.code === 'PROVIDER_INVALID_RESPONSE' &&
+          /exceeded/i.test(err.message)
+        ) {
+          return this.http.request('GET', path);
+        }
+        throw err;
+      }
+    };
+
+    // First request follows the instance's redaction policy. Do not request
+    // revealed data by default: n8n requires the execution:reveal scope for
+    // that, and the payload may contain sensitive values.
+    let res = await fetchDetail({ includeData: true });
+    if (res.status === 400) res = await fetchDetail();
     if (res.status === 404) throw errors.notFound(`n8n execution ${id}`);
     if (res.status !== 200) throw this.responseError(res.status, messageFrom(res), 'execution read');
-    return parseExecution(res.body);
+    const parsed = parseExecution(res.body);
+
+    const missingErrorEvidence =
+      (parsed.status === 'error' || parsed.status === 'crashed') && parsed.error === null;
+    if (!missingErrorEvidence || !this.revealExecutionData || this.revealUnavailable) {
+      return parsed;
+    }
+
+    // Explicit opt-in: a policy-redacted response omitted the error object.
+    // Try once with reveal; a 403 means the key lacks execution:reveal and is
+    // remembered so every subsequent execution does not repeat the failure.
+    const revealRes = await fetchDetail({ includeData: true, redactExecutionData: false });
+    if (revealRes.status === 403) {
+      this.revealUnavailable = true;
+      return parsed;
+    }
+    if (revealRes.status !== 200) return parsed;
+    const revealed = parseExecution(revealRes.body);
+    return revealed.error ? revealed : parsed;
   }
 
   async retryExecution(id: string, options: { loadWorkflow: boolean }): Promise<RetryResult> {
@@ -252,12 +313,10 @@ export class N8nAdapter implements ProviderAdapter {
       ? [
           { method: 'POST', path: `workflows/${encoded}/publish`, body: {}, mechanism: 'publish' },
           { method: 'POST', path: `workflows/${encoded}/activate`, body: {}, mechanism: 'activate' },
-          { method: 'PUT', path: `workflows/${encoded}`, body: { active: true }, mechanism: 'workflow_update' },
         ]
       : [
           { method: 'POST', path: `workflows/${encoded}/unpublish`, body: {}, mechanism: 'unpublish' },
           { method: 'POST', path: `workflows/${encoded}/deactivate`, body: {}, mechanism: 'deactivate' },
-          { method: 'PUT', path: `workflows/${encoded}`, body: { active: false }, mechanism: 'workflow_update' },
         ];
 
     let lastUnsupported: AppError | null = null;

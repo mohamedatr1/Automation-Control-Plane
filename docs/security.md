@@ -70,11 +70,11 @@ Residual risk: if `ALLOW_PRIVATE_NETWORK=true`, a manager can point a connection
 - `audit_log` and `incident_events` have `BEFORE UPDATE` and `BEFORE DELETE` triggers that abort.
 - Each audit row stores `prev_hash` and `hash = SHA-256(prev_hash + canonical JSON(payload))`.
 - `npm run verify:audit` and `POST /api/v1/audit/verify` recompute the chain. Verification writes its own audit entry.
-- A privileged actor with raw DB access can drop triggers and tamper; verification detects the mismatch. It cannot detect truncation of the tail from hashes alone. Export the head hash and count to external storage if that threat matters.
+- A privileged actor with raw DB access can drop triggers, recompute the unkeyed SHA-256 chain, and tamper without detection. The chain detects naive edits/deletions, not a capable DB writer. It cannot detect truncation of the tail from hashes alone. Export the head hash and count to external storage if that threat matters; a keyed HMAC/anchor is the planned hardening.
 
 ## Notification webhook security
 
-- Generic webhooks support an HMAC-SHA256 signature: `X-ACP-Signature: sha256=<hex>` over the exact JSON body. The secret is encrypted at rest.
+- Generic webhooks support an HMAC-SHA256 signature: `X-ACP-Signature: sha256=<hex>` over the exact JSON body. The secret is encrypted at rest. The signature has no timestamp/nonce, so a captured delivery can be replayed; restrict receiver exposure and add timestamp verification if needed.
 - Slack incoming webhook URLs are themselves secrets; they are encrypted and never shown after creation.
 - Delivery distinguishes accepted, delivered, failed and unknown. A timeout is not treated as failure or success.
 - Retries are bounded; permanent 4xx responses fail immediately.
@@ -83,7 +83,7 @@ Residual risk: if `ALLOW_PRIVATE_NETWORK=true`, a manager can point a connection
 
 - Structured JSON logs redact authorization, cookies, API key headers, passwords and common secret patterns.
 - Provider errors and execution data are sanitized, redacted for token patterns, truncated and stored as untrusted text.
-- Execution payload storage is off by default. When enabled, payloads are redacted recursively and byte-truncated.
+- Execution payload storage is off by default. When enabled, payloads are redacted recursively and byte-truncated. Error detail follows the n8n instance's redaction policy; `N8N_REVEAL_EXECUTION_DATA=true` is an explicit opt-in requiring `execution:reveal` and should be used only when policy permits.
 - Audit metadata is deep-redacted by key name (password, secret, token, api key, authorization, cookie, credential, webhook URL, DSN).
 
 ## Rate limiting and abuse

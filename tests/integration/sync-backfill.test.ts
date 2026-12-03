@@ -53,8 +53,8 @@ describe('execution pagination backfill', () => {
       (h.ctx.db.prepare('SELECT sync_state_json FROM connections WHERE id = ?').get(h.connection.id) as {
         sync_state_json: string;
       }).sync_state_json,
-    ) as { lastExecutionStartedAt: string; backfillBefore: string | null };
-    expect(stateAfterFirst.backfillBefore).not.toBeNull();
+    ) as { lastExecutionStartedAt: string; executionResume: { cursor: string } | null };
+    expect(stateAfterFirst.executionResume).not.toBeNull();
 
     const second = await runConnectionSync(h.ctx, h.connection.id, { trigger: 'manual', actor });
     expect(second.stats.backfillMode).toBe(1);
@@ -66,8 +66,8 @@ describe('execution pagination backfill', () => {
       (h.ctx.db.prepare('SELECT sync_state_json FROM connections WHERE id = ?').get(h.connection.id) as {
         sync_state_json: string;
       }).sync_state_json,
-    ) as { backfillBefore: string | null };
-    expect(stateAfterThird.backfillBefore).toBeNull();
+    ) as { executionResume: { cursor: string } | null };
+    expect(stateAfterThird.executionResume).toBeNull();
 
     const count = h.ctx.db.prepare('SELECT COUNT(*) AS c FROM executions').get() as { c: number };
     expect(count.c).toBe(3);
@@ -108,8 +108,8 @@ describe('execution pagination backfill', () => {
       (h.ctx.db.prepare('SELECT sync_state_json FROM connections WHERE id = ?').get(h.connection.id) as {
         sync_state_json: string;
       }).sync_state_json,
-    ) as { backfillBefore: string | null };
-    expect(state.backfillBefore).not.toBeNull();
+    ) as { executionResume: { cursor: string } | null };
+    expect(state.executionResume).not.toBeNull();
     const count = h.ctx.db.prepare('SELECT COUNT(*) AS c FROM executions').get() as { c: number };
     expect(count.c).toBe(1);
   });

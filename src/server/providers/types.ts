@@ -105,6 +105,8 @@ export interface ProviderAdapter {
   readonly label: string;
   capabilities(): ProviderCapabilities;
   testConnection(): Promise<TestConnectionResult>;
+  /** Optional: whether the provider accepts time filters on execution listing. */
+  supportsExecutionTimeFilters?(): Promise<boolean>;
   listWorkflows(params: { cursor?: string; limit: number }): Promise<ProviderPage<ProviderWorkflow>>;
   getWorkflow(id: string): Promise<ProviderWorkflow>;
   listExecutions(params: {

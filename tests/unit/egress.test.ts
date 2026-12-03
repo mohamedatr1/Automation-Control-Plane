@@ -24,8 +24,19 @@ describe('private and reserved address detection', () => {
     'fe80::1',
     '2001:db8::1',
     '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '::ffff:a9fe:a9fe',
+    '64:ff9b::7f00:1',
+    '2002:7f00:1::',
+    '2001:0::1',
   ])('blocks %s', (ip) => {
     expect(isPrivateOrReservedAddress(ip)).toBe(true);
+  });
+
+  it('blocks IPv4-mapped addresses after WHATWG URL normalization', () => {
+    const url = new URL('http://[::ffff:127.0.0.1]:5678/api');
+    expect(url.hostname).toBe('[::ffff:7f00:1]');
+    expect(isPrivateOrReservedAddress(url.hostname)).toBe(true);
   });
 
   it.each(['8.8.8.8', '1.1.1.1', '93.184.216.34', '2606:4700:4700::1111'])(

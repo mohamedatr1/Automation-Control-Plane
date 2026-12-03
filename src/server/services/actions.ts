@@ -386,6 +386,10 @@ export function createAction(
   }
 
   const target = resolveTarget(ctx, input);
+  const environment = ctx.db
+    .prepare('SELECT archived_at FROM environments WHERE id = ?')
+    .get(input.environmentId) as { archived_at: string | null } | undefined;
+  if (!environment || environment.archived_at) throw errors.notFound('Environment');
   if (input.type === 'retry_execution' || input.type === 'replay_execution') {
     const execution = target.execution!;
     if (execution.status !== 'error' && execution.status !== 'crashed') {
@@ -491,6 +495,9 @@ export function decideAction(
   const role = effectiveEnvRole(ctx.db, user, action.environment_id);
   if (!role) throw errors.notFound('Action request');
   const policy = getActionPolicy(ctx.db, action.environment_id, action.action_type);
+  if (policy.enabled !== 1) {
+    throw errors.policy(`${ACTION_LABELS[action.action_type]} is disabled by policy`);
+  }
   if (!hasEnvRole(role, policy.approver_role)) {
     throw errors.forbidden(`Requires the "${policy.approver_role}" role to decide this action`);
   }
@@ -627,11 +634,11 @@ export async function executeAction(ctx: AppContext, actionId: string): Promise<
     },
   ) => {
     const completed = status === 'completed' || status === 'failed' || status === 'unknown' ? nowIso() : null;
-    ctx.db
+    const changed = ctx.db
       .prepare(
         `UPDATE action_requests SET status = ?, last_error = ?, provider_result_json = ?,
          provider_new_execution_id = COALESCE(?, provider_new_execution_id), updated_at = ?, completed_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND status = 'executing'`,
       )
       .run(
         status,
@@ -642,6 +649,11 @@ export async function executeAction(ctx: AppContext, actionId: string): Promise<
         completed,
         actionId,
       );
+    if (changed.changes !== 1) {
+      // Recovery may already have marked this action unknown. A late result
+      // must never overwrite that honest state.
+      return;
+    }
     recordAudit(ctx.db, actor, `action.${status}`, {
       targetType: 'action_request',
       targetId: actionId,
@@ -662,6 +674,18 @@ export async function executeAction(ctx: AppContext, actionId: string): Promise<
   }
   if (connectionRow.is_enabled === 0) {
     finish('failed', { error: 'Connection is disabled', definitive: true });
+    return;
+  }
+  const policy = getActionPolicy(ctx.db, action.environment_id, action.action_type);
+  if (policy.enabled !== 1) {
+    finish('failed', { error: `${ACTION_LABELS[action.action_type]} is disabled by policy`, definitive: true });
+    return;
+  }
+  const environment = ctx.db
+    .prepare('SELECT archived_at FROM environments WHERE id = ?')
+    .get(action.environment_id) as { archived_at: string | null } | undefined;
+  if (!environment || environment.archived_at) {
+    finish('failed', { error: 'Environment is archived', definitive: true });
     return;
   }
 

@@ -36,7 +36,6 @@ interface AccessRow {
 
 /** Team owners manage their team's environments; explicit grants override. */
 export function effectiveEnvRole(db: DB, user: AuthUser, environmentId: string): EnvAccessRole | null {
-  if (user.isAdmin) return 'admin';
   const row = db
     .prepare(
       `SELECT e.team_id, e.archived_at IS NOT NULL AS is_archived,
@@ -47,7 +46,11 @@ export function effectiveEnvRole(db: DB, user: AuthUser, environmentId: string):
        WHERE e.id = ?`,
     )
     .get(user.id, user.id, environmentId) as AccessRow | undefined;
-  if (!row) return null;
+  // Archived environments are retired. Treat direct-ID access as not found
+  // unless the environment is explicitly unarchived; archive is an operational
+  // boundary, not just a list filter.
+  if (!row || row.is_archived === 1) return null;
+  if (user.isAdmin) return 'admin';
   if (row.access_role) return row.access_role;
   if (row.team_role === 'owner') return 'manager';
   if (row.team_role === 'member') return 'viewer';

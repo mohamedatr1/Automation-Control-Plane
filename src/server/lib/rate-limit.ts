@@ -44,5 +44,13 @@ export class RateLimiter {
     for (const [key, bucket] of this.buckets) {
       if (bucket.resetAt <= now) this.buckets.delete(key);
     }
+    // Under a key-spray, every bucket can still be live. Evict the oldest
+    // entries to keep memory bounded; a shared limiter is required for strict
+    // multi-process guarantees.
+    while (this.buckets.size >= this.maxKeys) {
+      const oldest = this.buckets.keys().next();
+      if (oldest.done) break;
+      this.buckets.delete(oldest.value);
+    }
   }
 }

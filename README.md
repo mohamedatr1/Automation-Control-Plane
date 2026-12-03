@@ -165,9 +165,9 @@ scripts/                    project bundle generator and developer utilities
 - Session cookies are `HttpOnly`, `SameSite=Strict`, `Secure` in production; CSRF token required for cookie-authenticated mutations.
 - Provider credentials and webhook URLs are encrypted with **AES-256-GCM** and key IDs; they are never returned by the API or written to audit metadata.
 - Authorization is enforced in the service layer per environment, not only hidden in the UI.
-- Outbound provider/webhook requests validate scheme, DNS-resolved addresses, private-network policy, redirects and timeouts (SSRF controls).
-- Provider responses and error text are treated as untrusted: validated, redacted, truncated, and never rendered as HTML.
-- Audit entries are append-only at the database level and hash-chained for tamper evidence.
+- Outbound provider/webhook requests validate scheme, DNS-resolved addresses (including IPv4-mapped IPv6), private-network policy, redirects and timeouts (SSRF controls).
+- Provider responses and error text are treated as untrusted: validated, policy-redacted, pattern-redacted, truncated, and never rendered as HTML.
+- Audit entries are append-only at the database level and hash-chained. The chain detects naive edits/deletions; it is unkeyed, so a DB writer who recomputes it is not detected without an external anchor.
 - Logs redact credentials, cookies and authorization headers.
 
 See [docs/security.md](docs/security.md) for the threat model and residual risks.
@@ -196,7 +196,7 @@ See [docs/security.md](docs/security.md) for the threat model and residual risks
 - **Retry/replay can duplicate side effects.** Eligibility is checked; downstream idempotency remains the operator's responsibility.
 - **Execution payload storage is off by default.** Error metadata is retained; full data is opt-in, redacted and truncated.
 - **No automated encryption-key re-wrap UI.** Old key IDs can be configured for decryption; rotation currently requires an operational procedure.
-- **Real n8n verification depends on the release.** The adapter was implemented from the official OpenAPI specification; any claim of live verification is recorded in [FINAL_REPORT.md](FINAL_REPORT.md). Fixture tests do not prove a live integration.
+- **n8n compatibility is version-specific.** n8n 2.17.3 was live-verified on Windows against the public API, including pagination, retry, activation/deactivation and ambiguous outcomes. Other n8n versions are not certified. Fixture tests do not prove a live integration. See [FINAL_REPORT.md](FINAL_REPORT.md).
 
 ## License
 

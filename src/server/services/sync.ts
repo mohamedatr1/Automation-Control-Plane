@@ -87,6 +87,12 @@ export async function runConnectionSync(
   if (connection.is_enabled === 0) {
     throw new AppError('CONFLICT', 'Connection is disabled', 409);
   }
+  const environment = ctx.db
+    .prepare('SELECT archived_at FROM environments WHERE id = ?')
+    .get(connection.environment_id) as { archived_at: string | null } | undefined;
+  if (!environment || environment.archived_at) {
+    throw new AppError('NOT_FOUND', 'Environment is archived or missing', 404);
+  }
 
   const syncRunId = newId('sync');
   const startedAt = nowIso();
@@ -122,6 +128,7 @@ export async function runConnectionSync(
     executionsUnknownWorkflow: 0,
     errorDetailsFetched: 0,
     errorDetailsFailed: 0,
+    executionsFiltered: 0,
     backfillMode: 0,
     durationMs: 0,
   };
@@ -134,12 +141,15 @@ export async function runConnectionSync(
   const adapter = buildAdapter(ctx, connection);
   const state = parseJson<{
     lastExecutionStartedAt?: string;
+    executionResume?: { cursor: string; lowerBound: string; upperBound: string | null } | null;
+    executionResumeAttempts?: number;
     backfillBefore?: string | null;
     lastFullSyncAt?: string;
     lastSyncAt?: string;
   }>(connection.sync_state_json, {});
-  const full = options.full === true || !state.lastExecutionStartedAt;
-  const backfillMode = options.full !== true && Boolean(state.backfillBefore);
+  const full =
+    options.full === true ||
+    (!state.lastExecutionStartedAt && !state.executionResume && !state.backfillBefore);
 
   // ---- Workflows -----------------------------------------------------------
   try {
@@ -184,49 +194,98 @@ export async function runConnectionSync(
   if (!workflowFailure) {
     try {
       const lookbackStart = daysAgo(ctx.config.sync.lookbackDays);
-      let startedAfter = lookbackStart;
-      if (!backfillMode && !full && state.lastExecutionStartedAt) {
+      let lowerBound = lookbackStart;
+      if (!full && state.lastExecutionStartedAt) {
         const watermark = new Date(state.lastExecutionStartedAt).getTime();
         const overlap = new Date(watermark - ctx.config.sync.overlapMinutes * 60_000).toISOString();
-        startedAfter = overlap > lookbackStart ? overlap : lookbackStart;
+        lowerBound = overlap > lookbackStart ? overlap : lookbackStart;
       }
-      // A capped normal run schedules a backfill for the older pages it did
-      // not reach. Without startedBefore, a capped run would advance the
-      // watermark past unfetched history.
-      const startedBefore = backfillMode ? state.backfillBefore ?? undefined : undefined;
-      stats.backfillMode = backfillMode ? 1 : 0;
-      let cursor: string | undefined;
-      const seenCursors = new Set<string>();
+
+      // Time-filter support varies by n8n release. Probe it once: when the
+      // provider accepts startedAfter/startedBefore, let it do the filtering;
+      // otherwise page through and filter locally. The local path must not
+      // assume startedAt ordering, because n8n orders executions by id.
+      const timeFiltersSupported =
+        typeof adapter.supportsExecutionTimeFilters === 'function'
+          ? await adapter.supportsExecutionTimeFilters()
+          : false;
+
+      // A capped run persists the next cursor and resumes there next time.
+      // `backfillBefore` is legacy state from releases that used the
+      // provider's startedBefore filter; it is honored once and then cleared.
+      // An explicit full sync never resumes a partial traversal.
+      const legacyBackfill =
+        !full && state.backfillBefore
+          ? { cursor: '', lowerBound: lookbackStart, upperBound: state.backfillBefore }
+          : null;
+      const resume = full ? null : (state.executionResume ?? legacyBackfill);
+      const previousResumeCursor = resume?.cursor || null;
+      let resumeAttempts = resume ? (state.executionResumeAttempts ?? 0) : 0;
+      let cursor: string | undefined = resume?.cursor || undefined;
+      let upperBound: string | null = resume?.upperBound ?? null;
+      if (resume) {
+        lowerBound = resume.lowerBound || lowerBound;
+        stats.backfillMode = 1;
+      }
+      const lowerMs = Date.parse(lowerBound);
+      const upperMs = upperBound ? Date.parse(upperBound) : null;
+      const inWindow = (startedAt: string | null): boolean => {
+        if (!startedAt) return true;
+        const at = Date.parse(startedAt);
+        if (!Number.isFinite(at)) return true;
+        if (Number.isFinite(lowerMs) && at < lowerMs) return false;
+        if (upperMs !== null && Number.isFinite(upperMs) && at > upperMs) return false;
+        return true;
+      };
+
+      const seenCursors = new Set<string>(cursor ? [cursor] : []);
       let maxStartedAt: string | null = null;
-      let oldestStartedAt: string | null = null;
+      let maxStartedMs: number | null = null;
+      let resumeCursor: string | null = null;
       let detailBudget = ctx.config.sync.errorDetailLimit;
       while (true) {
         const page = await adapter.listExecutions({
           cursor,
           limit: ctx.config.sync.pageLimit,
-          startedAfter,
-          startedBefore,
+          startedAfter: timeFiltersSupported ? lowerBound : undefined,
+          startedBefore: timeFiltersSupported ? upperBound ?? undefined : undefined,
         });
         stats.executionPages += 1;
         stats.executionsSeen += page.data.length;
-        const ingested: ExecutionIngestStats = ingestExecutionPage(ctx, connection, page.data);
+        const windowed = timeFiltersSupported
+          ? page.data
+          : page.data.filter((e) => inWindow(e.startedAt));
+        stats.executionsFiltered += page.data.length - windowed.length;
+        const ingested: ExecutionIngestStats = ingestExecutionPage(ctx, connection, windowed);
         stats.executionsInserted += ingested.inserted;
         stats.executionsUpdated += ingested.updated;
         stats.executionsUnchanged += ingested.unchanged;
         stats.executionsOutOfOrder += ingested.outOfOrderIgnored;
         stats.terminalConflicts += ingested.terminalConflicts;
         stats.executionsUnknownWorkflow += ingested.unknownWorkflow;
-        for (const e of page.data) {
-          if (e.startedAt && (!maxStartedAt || e.startedAt > maxStartedAt)) maxStartedAt = e.startedAt;
-          if (e.startedAt && (!oldestStartedAt || e.startedAt < oldestStartedAt)) oldestStartedAt = e.startedAt;
+        for (const e of windowed) {
+          const at = e.startedAt ? Date.parse(e.startedAt) : NaN;
+          if (Number.isFinite(at) && (maxStartedMs === null || at > maxStartedMs)) {
+            maxStartedMs = at;
+            maxStartedAt = e.startedAt;
+          }
         }
         for (const candidate of ingested.errorDetailCandidates) {
           if (detailBudget <= 0) break;
           detailBudget -= 1;
           try {
             const detail = await adapter.getExecution(candidate.providerId);
-            applyExecutionErrorDetail(ctx, candidate.id, detail);
-            stats.errorDetailsFetched += 1;
+            if ((detail.status === 'error' || detail.status === 'crashed') && !detail.error) {
+              markErrorDetailUnavailable(
+                ctx,
+                candidate.id,
+                'n8n returned no error object (redacted or unavailable); set N8N_REVEAL_EXECUTION_DATA=true with an execution:reveal key only if policy permits.',
+              );
+              stats.errorDetailsFailed += 1;
+            } else {
+              applyExecutionErrorDetail(ctx, candidate.id, detail);
+              stats.errorDetailsFetched += 1;
+            }
           } catch (err) {
             stats.errorDetailsFailed += 1;
             if (err instanceof AppError) {
@@ -242,12 +301,21 @@ export async function runConnectionSync(
           executionsComplete = true;
           break;
         }
-        if (seenCursors.has(page.nextCursor) || stats.executionPages >= ctx.config.sync.maxExecutionPages) {
-          errorsSeen.push(
-            stats.executionPages >= ctx.config.sync.maxExecutionPages
-              ? `Execution pagination cap (${ctx.config.sync.maxExecutionPages} pages) reached; a backfill is scheduled from the oldest fetched execution`
-              : 'Provider repeated an execution pagination cursor; stopped to avoid a loop',
-          );
+        if (seenCursors.has(page.nextCursor)) {
+          errorsSeen.push('Provider repeated an execution pagination cursor; resume state dropped to avoid a loop');
+          break;
+        }
+        if (stats.executionPages >= ctx.config.sync.maxExecutionPages) {
+          const sameCursor = previousResumeCursor !== null && page.nextCursor === previousResumeCursor;
+          resumeAttempts = sameCursor ? resumeAttempts + 1 : 1;
+          if (resumeAttempts > 3) {
+            errorsSeen.push('Provider execution cursor did not advance across runs; resume state dropped');
+          } else {
+            resumeCursor = page.nextCursor;
+            errorsSeen.push(
+              `Execution pagination cap (${ctx.config.sync.maxExecutionPages} pages) reached; the next run resumes from the saved cursor`,
+            );
+          }
           break;
         }
         seenCursors.add(page.nextCursor);
@@ -257,18 +325,24 @@ export async function runConnectionSync(
       const newState: typeof state = {
         ...state,
         lastSyncAt: nowIso(),
-        ...(full ? { lastFullSyncAt: nowIso() } : {}),
       };
-      const nextBackfill = oldestStartedAt
-        ? new Date(new Date(oldestStartedAt).getTime() - 1).toISOString()
-        : null;
-      if (backfillMode) {
-        newState.backfillBefore = executionsComplete ? null : nextBackfill ?? state.backfillBefore ?? null;
-      } else {
+      if (maxStartedAt && !upperBound && !resumeCursor) {
+        const previousMs = state.lastExecutionStartedAt ? Date.parse(state.lastExecutionStartedAt) : NaN;
         newState.lastExecutionStartedAt =
-          maxStartedAt ?? state.lastExecutionStartedAt ?? startedAt;
-        newState.backfillBefore = executionsComplete ? null : nextBackfill ?? state.backfillBefore ?? null;
+          !Number.isFinite(previousMs) || maxStartedMs! > previousMs
+            ? maxStartedAt
+            : state.lastExecutionStartedAt;
       }
+      if (resumeCursor) {
+        newState.executionResume = { cursor: resumeCursor, lowerBound, upperBound };
+        newState.executionResumeAttempts = resumeAttempts;
+        newState.backfillBefore = null;
+      } else {
+        newState.executionResume = null;
+        newState.executionResumeAttempts = 0;
+        newState.backfillBefore = null;
+      }
+      if (full && !resumeCursor) newState.lastFullSyncAt = nowIso();
       ctx.db
         .prepare('UPDATE connections SET sync_state_json = ? WHERE id = ?')
         .run(JSON.stringify(newState), connectionId);

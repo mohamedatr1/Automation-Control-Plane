@@ -38,6 +38,16 @@ export interface MockServerOptions {
   failure?: { method: string; pathIncludes: string; status: number; body?: unknown; times: number };
   retryBehavior?: 'ok' | 'timeout' | 'not_found' | 'server_error' | 'no_id';
   withData?: boolean;
+  /** Mimic n8n 2.x, which rejects startedAfter/startedBefore on GET /executions. */
+  strictExecutionListQuery?: boolean;
+  /** Mimic a policy-redacted detail response: error object is removed unless reveal is requested. */
+  redactErrorUnlessRevealed?: boolean;
+  /** Return 403 when the detail request asks to reveal execution data. */
+  revealBehavior?: 'ok' | 'forbidden';
+  /** Order execution pages by id descending (n8n's real order) or startedAt. */
+  executionOrder?: 'id' | 'startedAt';
+  /** Always return a non-null, non-advancing cursor. */
+  stuckCursor?: boolean;
 }
 
 export class MockN8nServer {
@@ -175,16 +185,27 @@ export class MockN8nServer {
       const status = url.searchParams.get('status');
       const startedAfter = url.searchParams.get('startedAfter');
       const startedBefore = url.searchParams.get('startedBefore');
+      if (this.options.strictExecutionListQuery && (startedAfter || startedBefore)) {
+        return this.json(res, 400, { message: "Unknown query parameter 'startedAfter'" });
+      }
       let items = this.executions;
       if (workflowId) items = items.filter((e) => e.workflowId === workflowId);
       if (status) items = items.filter((e) => e.status === status);
       if (startedAfter) items = items.filter((e) => e.startedAt !== null && e.startedAt >= startedAfter);
       if (startedBefore) items = items.filter((e) => e.startedAt !== null && e.startedAt <= startedBefore);
-      items = [...items].sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''));
+      items = [...items].sort((a, b) =>
+        this.options.executionOrder === 'id'
+          ? Number(b.id) - Number(a.id)
+          : (b.startedAt ?? '').localeCompare(a.startedAt ?? ''),
+      );
       const page = items.slice(cursor, cursor + limit);
       this.json(res, 200, {
         data: page.map(({ data, ...rest }) => (this.options.withData ? { ...rest, data } : rest)),
-        nextCursor: cursor + limit < items.length ? String(cursor + limit) : null,
+        nextCursor: this.options.stuckCursor
+          ? 'stuck-cursor'
+          : cursor + limit < items.length
+            ? String(cursor + limit)
+            : null,
       });
       return;
     }
@@ -194,8 +215,21 @@ export class MockN8nServer {
       const execution = this.executions.find((e) => e.id === executionMatch[1]);
       if (!execution) return this.json(res, 404, { message: 'not found' });
       const includeData = url.searchParams.get('includeData') === 'true';
+      const reveal = url.searchParams.get('redactExecutionData') === 'false';
+      if (reveal && this.options.revealBehavior === 'forbidden') {
+        return this.json(res, 403, { message: 'Missing execution:reveal scope' });
+      }
       const { data, ...rest } = execution;
-      return this.json(res, 200, includeData ? { ...rest, data } : rest);
+      if (!includeData) return this.json(res, 200, rest);
+      let payload = data;
+      if (this.options.redactErrorUnlessRevealed && !reveal) {
+        const original = (data ?? {}) as { resultData?: Record<string, unknown> };
+        payload = {
+          ...original,
+          resultData: { ...(original.resultData ?? {}), error: {} },
+        };
+      }
+      return this.json(res, 200, { ...rest, data: payload });
     }
 
     const retryMatch = apiPath.match(/^\/executions\/([^/]+)\/retry$/);

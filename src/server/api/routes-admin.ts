@@ -27,6 +27,7 @@ import { verifyAuditChain, recordAudit } from '../services/audit.js';
 import { jobStats } from '../services/jobs.js';
 import { getSetting, setSetting } from '../services/settings.js';
 import { recoverInterruptedSyncRuns } from '../services/sync.js';
+import { destroyUserSessions } from '../auth/sessions.js';
 import { APP_VERSION } from './server.js';
 import { errors } from '../lib/errors.js';
 
@@ -89,6 +90,7 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
       req.body,
     );
     changeOwnPassword(ctx, actor, user, body.currentPassword, body.newPassword);
+    if (req.authSession) destroyUserSessions(ctx.db, user.id, req.authSession.id);
     return { ok: true };
   });
 

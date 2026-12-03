@@ -2,6 +2,27 @@
 
 All notable changes are documented here. This project follows semantic versioning.
 
+## [Unreleased] - 2026-12-03
+
+### Added
+
+- Real n8n 2.17.3 live verification harness (`scripts/live-n8n/`) covering connection, pagination, error evidence, retry, approval-gated activation/deactivation and ambiguous mutations.
+- `N8N_REVEAL_EXECUTION_DATA` opt-in for instances that policy-redact execution detail; reveal is 403-aware and never enabled by default.
+- Tests for unsupported execution time filters, out-of-order timestamps, resume clearing, cursor loops, IPv4-mapped IPv6 SSRF and archived-environment denial.
+
+### Fixed
+
+- n8n 2.17.3 rejects `startedAfter`/`startedBefore` on execution listing; the adapter probes support and otherwise filters locally without assuming timestamp ordering.
+- Redacted n8n error objects are no longer turned into a fabricated generic error or silently retried forever.
+- Explicit full sync no longer resumes a stale cursor; the watermark advances only after a completed traversal.
+- Archived environments are no longer actionable by direct ID; sync/actions/alerts honor archive state.
+- Worker startup and maintenance recover expired job leases; late action results cannot overwrite `unknown`.
+- Removed the activation fallback that sent a partial `PUT /workflows/{id}` body.
+- IPv4-mapped/NAT64/6to4/Teredo IPv6 literals are blocked by the SSRF policy; tests use URL-normalized forms.
+- CSV formula injection is neutralized; `/api/*` responses use `Cache-Control: no-store`.
+- Password change/reset revokes API tokens; login failures are generic; rate-limiter memory is bounded.
+- Provider timestamps are validated; sync-run retention is scheduled.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added

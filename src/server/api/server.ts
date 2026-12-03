@@ -155,6 +155,9 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
     if (ctx.config.cookieSecure) {
       reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
     }
+    if (req.url.startsWith('/api/')) {
+      reply.header('cache-control', 'no-store');
+    }
     if (req.url !== '/api/health') {
       req.log.info({ method: req.method, url: req.url }, 'request');
     }
@@ -270,7 +273,7 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
       throw errors.rateLimited('Too many login attempts from this address');
     }
     const body = parse(loginBody, req.body);
-    const emailLimit = loginEmailLimiter.tryConsume(`email:${body.email.toLowerCase()}`);
+    const emailLimit = loginEmailLimiter.tryConsume(`email:${body.email.trim().toLowerCase()}`);
     if (!emailLimit.allowed) {
       reply.header('retry-after', String(emailLimit.retryAfterSeconds));
       throw errors.rateLimited('Too many login attempts for this account');
