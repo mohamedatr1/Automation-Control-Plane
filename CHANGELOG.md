@@ -27,6 +27,7 @@ All notable changes are documented here. This project follows semantic versionin
 - Worker startup and maintenance recover expired job leases; late action results cannot overwrite `unknown`.
 - Startup now closes any `running` sync immediately (single-process lock) instead of waiting for the 15-minute maintenance cutoff; periodic maintenance keeps the cutoff so it cannot close an in-flight sync.
 - Adapter/credential setup failures now finalize the sync run as `failed` instead of leaving it `running`.
+- `TRUST_PROXY_HOPS` now uses a peer-validated trust function: the immediate peer must be loopback or listed in `TRUST_PROXY_ADDRESSES`. The previous string form failed closed and ignored the hop setting.
 - A live process kill during a 41-workflow sync was recovered on restart: run marked `INTERRUPTED`, expired lease requeued, retry succeeded, zero duplicate executions.
 - Removed the activation fallback that sent a partial `PUT /workflows/{id}` body.
 - IPv4-mapped/NAT64/6to4/Teredo IPv6 literals are blocked by the SSRF policy; tests use URL-normalized forms.

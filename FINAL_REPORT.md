@@ -91,6 +91,8 @@ workflow builder and not a credential store for workflow nodes.
   are not turned into fake errors.
 - Connection destinations are audited; update path now repeats DNS/private
   address validation.
+- Proxy trust validates the immediate peer: `TRUST_PROXY_HOPS` only trusts
+  forwarded headers from loopback or an explicit `TRUST_PROXY_ADDRESSES` entry.
 
 ### Deployment, accessibility and soak evidence
 
