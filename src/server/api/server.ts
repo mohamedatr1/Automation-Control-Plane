@@ -25,6 +25,31 @@ import type { ApiTokenRow, UserRow } from '../db/rows.js';
 export const APP_VERSION = '1.0.0';
 const SESSION_COOKIE = 'acp_session';
 
+function isLoopbackAddress(address: string): boolean {
+  return (
+    address === '::1' ||
+    address.startsWith('127.') ||
+    address.startsWith('::ffff:127.')
+  );
+}
+
+/**
+ * Fastify's hop-count trust is fail-closed because a hop count alone cannot
+ * validate the immediate peer. Trust the peer only when it is loopback or an
+ * explicitly configured proxy address, then trust exactly N hops.
+ */
+function trustProxyFn(ctx: AppContext): ((address: string, hop: number) => boolean) | true {
+  const hops = ctx.config.trustProxyHops;
+  if (hops <= 0) return true;
+  const allowed = ctx.config.trustProxyAddresses;
+  return (address: string, hop: number) => {
+    if (hop === 0) {
+      return isLoopbackAddress(address) || allowed.includes(address);
+    }
+    return hop < hops;
+  };
+}
+
 const loginBody = z.object({
   email: z.string().min(3).max(320),
   password: z.string().min(1).max(256),
@@ -79,9 +104,10 @@ async function resolveAuth(ctx: AppContext, req: FastifyRequest): Promise<void> 
         .prepare(
           `SELECT t.*, u.email, u.name AS user_name, u.is_admin, u.is_active
            FROM api_tokens t JOIN users u ON u.id = t.user_id
-           WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
+           WHERE t.token_hash = ? AND t.revoked_at IS NULL
+             AND t.expires_at IS NOT NULL AND t.expires_at > ?`,
         )
-        .get(sha256Hex(token)) as
+        .get(sha256Hex(token), nowIso()) as
         | (ApiTokenRow & { email: string; user_name: string; is_admin: number; is_active: number })
         | undefined;
       if (row && row.is_active === 1) {
@@ -105,7 +131,7 @@ async function resolveAuth(ctx: AppContext, req: FastifyRequest): Promise<void> 
         return;
       }
     }
-    throw errors.unauthorized('Invalid or revoked API token');
+    throw errors.unauthorized('Invalid, expired or revoked API token');
   }
 
   const token = req.cookies[SESSION_COOKIE];
@@ -129,14 +155,14 @@ async function resolveAuth(ctx: AppContext, req: FastifyRequest): Promise<void> 
 export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
     loggerInstance: ctx.log,
-    trustProxy: ctx.config.trustProxy,
+    trustProxy: ctx.config.trustProxy ? trustProxyFn(ctx) : false,
     bodyLimit: 1024 * 1024,
     requestIdHeader: 'x-request-id',
     routerOptions: { ignoreTrailingSlash: true },
   }) as unknown as FastifyInstance;
   const origins = allowedOrigins(ctx);
-  const loginIpLimiter = new RateLimiter(20, 15 * 60_000);
-  const loginEmailLimiter = new RateLimiter(10, 15 * 60_000);
+  const loginIpLimiter = new RateLimiter(ctx.config.login.ipLimit, 15 * 60_000);
+  const loginEmailLimiter = new RateLimiter(ctx.config.login.emailLimit, 15 * 60_000);
   const setupLimiter = new RateLimiter(10, 60 * 60_000);
   const mutationLimiter = new RateLimiter(600, 60_000);
 

@@ -138,7 +138,26 @@ export async function runConnectionSync(
   let workflowFailure: unknown = null;
   let executionFailure: unknown = null;
 
-  const adapter = buildAdapter(ctx, connection);
+  const adapter = (() => {
+    try {
+      return buildAdapter(ctx, connection);
+    } catch (err) {
+      const code = err instanceof AppError ? err.code : 'SYNC_FAILED';
+      const text = sanitizeErrorMessage(errorMessage(err)) ?? 'Synchronization setup failed';
+      stats.durationMs = Date.now() - new Date(startedAt).getTime();
+      ctx.db
+        .prepare(
+          `UPDATE sync_runs SET status = 'failed', finished_at = ?, stats_json = ?, error_code = ?, error_message = ?
+           WHERE id = ?`,
+        )
+        .run(nowIso(), JSON.stringify(stats), code, text, syncRunId);
+      ctx.db
+        .prepare('UPDATE connections SET last_sync_at = ?, last_sync_status = ?, updated_at = ? WHERE id = ?')
+        .run(nowIso(), 'failed', nowIso(), connectionId);
+      updateConnectionStatus(ctx, connectionId, connectionStatusForError(err), text);
+      throw err;
+    }
+  })();
   const state = parseJson<{
     lastExecutionStartedAt?: string;
     executionResume?: { cursor: string; lowerBound: string; upperBound: string | null } | null;
@@ -284,6 +303,19 @@ export async function runConnectionSync(
               stats.errorDetailsFailed += 1;
             } else {
               applyExecutionErrorDetail(ctx, candidate.id, detail);
+              if (detail.revealed) {
+                recordAudit(
+                  ctx.db,
+                  { type: 'system', id: null, label: 'Execution reveal', ipHash: null },
+                  'execution.revealed',
+                  {
+                    targetType: 'execution',
+                    targetId: candidate.id,
+                    environmentId: connection.environment_id,
+                    metadata: { providerExecutionId: candidate.providerId },
+                  },
+                );
+              }
               stats.errorDetailsFetched += 1;
             }
           } catch (err) {
@@ -414,8 +446,13 @@ export async function runConnectionSync(
 }
 
 /** A process that died mid-sync leaves a 'running' row; close it honestly. */
-export function recoverInterruptedSyncRuns(ctx: AppContext): number {
-  const cutoff = new Date(Date.now() - 15 * 60_000).toISOString();
+export function recoverInterruptedSyncRuns(ctx: AppContext, options: { all?: boolean } = {}): number {
+  // At startup the single-process lock guarantees any 'running' row is from a
+  // previous process, so close it immediately. Periodic maintenance must keep
+  // the cutoff so it cannot close the sync currently in flight.
+  const cutoff = options.all
+    ? new Date(Date.now() + 60_000).toISOString()
+    : new Date(Date.now() - 15 * 60_000).toISOString();
   return ctx.db
     .prepare(
       `UPDATE sync_runs SET status = 'failed', finished_at = ?, error_code = 'INTERRUPTED',

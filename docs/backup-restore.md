@@ -42,6 +42,8 @@ Backups can run while the service is running. They are point-in-time and transac
 
 - Encrypt backups at rest and restrict access.
 - Store `APP_ENCRYPTION_KEY` **separately** from backups. Without it, provider credentials cannot be decrypted after restore.
+- Store `AUDIT_HMAC_KEY` (and any rotation keys in `AUDIT_HMAC_KEYS`) separately as well. A restored database with a different/missing audit key fails keyed-chain verification instead of silently passing.
+- External audit anchors live outside the backup; after restore, verify the restored head against the anchor sink if one is configured.
 - Keep the previous backup before an upgrade (`pre-migrate`) and before a restore (`pre-restore`).
 - Test a restore quarterly, not only when you need it.
 

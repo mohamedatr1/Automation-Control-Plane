@@ -7,6 +7,7 @@ let h: TestHarness;
 let app: FastifyInstance;
 
 const PASSWORD = 'Correct-Horse-Battery-9';
+const NEW_PASSWORD = 'New-Control-2026!';
 
 function cookieFrom(response: { headers: Record<string, unknown> }): string {
   const raw = response.headers['set-cookie'];
@@ -47,6 +48,41 @@ describe('authentication and server-enforced authorization', () => {
       payload: { name: 'X', email: 'x@example.com', password: PASSWORD, teamName: 'X' },
     });
     expect(setup.statusCode).toBe(409);
+  });
+
+  it('trusts exactly the configured number of proxy hops', async () => {
+    await app.close();
+    h.ctx.config.trustProxy = true;
+    h.ctx.config.trustProxyHops = 1;
+    app = await buildServer(h.ctx);
+    app.get('/__ip', async (req) => ({ ip: req.ip }));
+    await app.ready();
+    const loopback = await app.inject({
+      method: 'GET',
+      url: '/__ip',
+      remoteAddress: '127.0.0.1',
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    });
+    expect(loopback.json()).toEqual({ ip: '203.0.113.7' });
+    const spoofed = await app.inject({
+      method: 'GET',
+      url: '/__ip',
+      remoteAddress: '10.0.0.1',
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    });
+    expect(spoofed.json()).toEqual({ ip: '10.0.0.1' });
+    h.ctx.config.trustProxyAddresses = ['10.0.0.1'];
+    await app.close();
+    app = await buildServer(h.ctx);
+    app.get('/__ip', async (req) => ({ ip: req.ip }));
+    await app.ready();
+    const allowed = await app.inject({
+      method: 'GET',
+      url: '/__ip',
+      remoteAddress: '10.0.0.1',
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    });
+    expect(allowed.json()).toEqual({ ip: '203.0.113.7' });
   });
 
   it('creates a session and exposes the CSRF token', async () => {
@@ -132,7 +168,7 @@ describe('authentication and server-enforced authorization', () => {
       method: 'POST',
       url: '/api/v1/tokens',
       headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
-      payload: { name: 'CI read', readOnly: true },
+      payload: { name: 'CI read', readOnly: true, currentPassword: PASSWORD },
     });
     expect(created.statusCode).toBe(201);
     const token = created.json() as { plaintext: string; readOnly: boolean };
@@ -178,7 +214,7 @@ describe('authentication and server-enforced authorization', () => {
     const row = h.ctx.db
       .prepare('SELECT failed_login_count, locked_until FROM users WHERE id = ?')
       .get(victim.user.id) as { failed_login_count: number; locked_until: string | null };
-    expect(row.failed_login_count).toBeGreaterThanOrEqual(8);
+    expect(row.failed_login_count).toBeGreaterThanOrEqual(3);
     expect(row.locked_until).not.toBeNull();
   });
 
@@ -199,6 +235,172 @@ describe('authentication and server-enforced authorization', () => {
       headers: { cookie: session.cookie },
     });
     expect(connections.statusCode).toBe(404);
+  });
+
+  it('requires password re-authentication and enforces token expiry and rotation', async () => {
+    const session = await login(h.admin.email);
+    const missingPassword = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tokens',
+      headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
+      payload: { name: 'No reauth' },
+    });
+    expect(missingPassword.statusCode).toBe(422);
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tokens',
+      headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
+      payload: { name: 'Rotating CI', expiresInDays: 2, currentPassword: PASSWORD },
+    });
+    expect(created.statusCode).toBe(201);
+    const body = created.json() as {
+      id: string;
+      plaintext: string;
+      expiresAt: string;
+      legacy: boolean;
+      scopes: string[];
+    };
+    expect(body.legacy).toBe(false);
+    expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now() + 86_000_000);
+    expect(body.scopes).toEqual(['read', 'write']);
+
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/v1/tokens',
+      headers: { cookie: session.cookie },
+    });
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain('token_hash');
+    expect(list.body).not.toContain(body.plaintext);
+
+    const rotated = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tokens/${body.id}/rotate`,
+      headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
+      payload: { currentPassword: PASSWORD, expiresInDays: 30 },
+    });
+    expect(rotated.statusCode).toBe(201);
+    const newToken = rotated.json() as { id: string; plaintext: string; rotatedFrom: string; expiresAt: string };
+    expect(newToken.rotatedFrom).toBe(body.id);
+
+    const oldUse = await app.inject({
+      method: 'GET',
+      url: '/api/v1/workflows',
+      headers: { authorization: `Bearer ${body.plaintext}` },
+    });
+    expect(oldUse.statusCode).toBe(401);
+    const newUse = await app.inject({
+      method: 'GET',
+      url: '/api/v1/workflows',
+      headers: { authorization: `Bearer ${newToken.plaintext}` },
+    });
+    expect(newUse.statusCode).toBe(200);
+
+    h.ctx.db.prepare('UPDATE api_tokens SET expires_at = ? WHERE id = ?').run(
+      new Date(Date.now() - 1000).toISOString(),
+      newToken.id,
+    );
+    const expiredUse = await app.inject({
+      method: 'GET',
+      url: '/api/v1/workflows',
+      headers: { authorization: `Bearer ${newToken.plaintext}` },
+    });
+    expect(expiredUse.statusCode).toBe(401);
+  });
+
+  it('rejects expiry above the configured maximum and exposes legacy tokens to admins', async () => {
+    const session = await login(h.admin.email);
+    const tooLong = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tokens',
+      headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
+      payload: { name: 'Too long', expiresInDays: 9999, currentPassword: PASSWORD },
+    });
+    expect(tooLong.statusCode).toBe(422);
+
+    h.ctx.db
+      .prepare(
+        `INSERT INTO api_tokens (id, user_id, name, token_hash, read_only, scopes_json, created_at, expires_at, legacy)
+         VALUES ('tok_legacy_test', ?, 'Legacy', ?, 0, '["read","write"]', ?, ?, 1)`,
+      )
+      .run(
+        h.admin.id,
+        'legacy-hash',
+        new Date(Date.now() - 10 * 86_400_000).toISOString(),
+        new Date(Date.now() + 10 * 86_400_000).toISOString(),
+      );
+    const adminList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/tokens',
+      headers: { cookie: session.cookie },
+    });
+    expect(adminList.statusCode).toBe(200);
+    expect(adminList.body).toContain('tok_legacy_test');
+    expect(adminList.body).toContain('"legacy":true');
+
+    const viewer = addUser(h.ctx, 'viewer');
+    const viewerSession = await login(viewer.user.email);
+    const denied = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/tokens',
+      headers: { cookie: viewerSession.cookie },
+    });
+    expect(denied.statusCode).toBe(403);
+  });
+
+  it('revokes API tokens when the owner changes their password', async () => {
+    const session = await login(h.admin.email);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tokens',
+      headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
+      payload: { name: 'Password-bound', currentPassword: PASSWORD },
+    });
+    const token = created.json() as { plaintext: string };
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: { cookie: session.cookie, 'x-csrf-token': session.csrf },
+      payload: { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+    });
+    expect(changed.statusCode).toBe(200);
+    const use = await app.inject({
+      method: 'GET',
+      url: '/api/v1/workflows',
+      headers: { authorization: `Bearer ${token.plaintext}` },
+    });
+    expect(use.statusCode).toBe(401);
+  });
+
+  it('normalizes account identifiers and allows an administrator to clear a login delay', async () => {
+    const victim = addUser(h.ctx, 'viewer');
+    for (let i = 0; i < 4; i += 1) {
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: victim.user.email, password: 'wrong-password-123' },
+      });
+    }
+    const locked = h.ctx.db
+      .prepare('SELECT failed_login_count, locked_until FROM users WHERE id = ?')
+      .get(victim.user.id) as { failed_login_count: number; locked_until: string | null };
+    expect(locked.failed_login_count).toBeGreaterThanOrEqual(3);
+    expect(locked.locked_until).not.toBeNull();
+
+    const admin = await login(h.admin.email);
+    const unlocked = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${victim.user.id}/unlock`,
+      headers: { cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+    });
+    expect(unlocked.statusCode).toBe(200);
+    const normalized = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { email: `  ${victim.user.email.toUpperCase()}  `, password: PASSWORD },
+    });
+    expect(normalized.statusCode).toBe(200);
   });
 
   it('requires an administrator for system status and audit verification', async () => {

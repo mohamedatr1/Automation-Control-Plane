@@ -344,6 +344,7 @@ export interface ActionRequestDto {
   connectionName: string | null;
   executionId: string | null;
   providerExecutionId: string | null;
+  providerNewExecutionId: string | null;
   justification: string | null;
   requestedByUserId: string;
   requestedByName: string;

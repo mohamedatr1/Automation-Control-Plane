@@ -11,7 +11,15 @@ Copy `.env.example` to `.env`. Never commit `.env`. Unknown environment variable
 | `HOST` | `127.0.0.1` | Bind address. Put a TLS reverse proxy in front for public exposure. |
 | `APP_ORIGIN` | `http://localhost:4000` | Public origin used for cookies, CSRF-origin checks and links in notifications. Must be `https://` when `COOKIE_SECURE=true`. |
 | `COOKIE_SECURE` | `false` | Required `true` in production. |
-| `TRUST_PROXY` | `false` | Set `true` only behind a trusted reverse proxy that sets `X-Forwarded-For`. Affects client IP and rate limiting. |
+| `TRUST_PROXY` | `false` | Set `true` only behind a trusted reverse proxy that overwrites `X-Forwarded-For`. Affects client IP and rate limiting. |
+| `TRUST_PROXY_HOPS` | `0` | Exact trusted proxy hop count when `TRUST_PROXY=true`. `0` keeps the boolean behavior. The immediate peer must be loopback or listed in `TRUST_PROXY_ADDRESSES`. |
+| `TRUST_PROXY_ADDRESSES` | empty | Comma-separated exact proxy IPs allowed to supply `X-Forwarded-*` when `TRUST_PROXY_HOPS > 0`. Loopback is always allowed; CIDR is not supported. |
+| `API_TOKEN_DEFAULT_DAYS` | `30` | Default API token lifetime. Tokens cannot be non-expiring. |
+| `API_TOKEN_MAX_DAYS` | `365` | Maximum permitted token lifetime. |
+| `LOGIN_MAX_DELAY_SECONDS` | `60` | Maximum progressive delay after repeated failed logins. No permanent unauthenticated lockout. |
+| `LOGIN_IP_LIMIT` | `20` | Login attempts per IP per 15-minute window. Increase only behind a trusted, shared-NAT-aware proxy. |
+| `LOGIN_EMAIL_LIMIT` | `10` | Login attempts per normalized account per 15-minute window. |
+| `ORGANIZATION_ID` | `default` | Organization identifier used in external audit anchors. |
 | `DATABASE_PATH` | `./data/acp.db` | SQLite file. Directory is created. Use a local disk, not a network filesystem. |
 | `BACKUP_DIR` | `./backups` | Backup output directory. |
 | `ARCHIVE_DIR` | `./archives` | JSONL archive directory for retention. |
@@ -33,6 +41,13 @@ Copy `.env.example` to `.env`. Never commit `.env`. Unknown environment variable
 | `ALLOW_INSECURE_HTTP` | `false` | Allow `http://` provider/webhook URLs. Development only; must be false in production. |
 | `ALLOW_PRIVATE_NETWORK` | `false` | Allow provider/webhook connections to loopback/private/link-local addresses. Required for a self-hosted n8n on a private network; increases SSRF exposure. |
 | `EGRESS_ALLOWLIST` | empty | Comma-separated hostnames/domains. When set, all outbound provider/webhook hosts must match. |
+| `AUDIT_HMAC_KEY` | derived from encryption keys | Base64 32-byte key for keyed audit entries. Dedicated key recommended; if absent, a domain-separated key is derived from each configured encryption key. |
+| `AUDIT_HMAC_KEY_ID` | `audit-v1` | Active audit key ID written into new entries. |
+| `AUDIT_HMAC_KEYS` | empty | JSON map of `keyId -> base64 key` for verifying older keyed audit entries during rotation. |
+| `AUDIT_ANCHOR_URL` | empty | Independent external anchor sink. Requires `AUDIT_ANCHOR_SECRET`. |
+| `AUDIT_ANCHOR_SECRET` | empty | HMAC secret used to sign anchor deliveries. |
+| `AUDIT_ANCHOR_KEY_ID` | `anchor-v1` | Anchor signing key identifier. |
+| `AUDIT_ANCHOR_TIMEOUT_MS` | `10000` | Anchor delivery timeout. |
 
 Generate a key and keep it outside the database and backups:
 

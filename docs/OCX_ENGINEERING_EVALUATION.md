@@ -171,7 +171,62 @@ bundle and filesystem paths rather than a container image.
 
 ---
 
-## 5. Overall assessment
+## 5. Final hardening pass (2026-12-03)
+
+### Directed vs independently discovered
+
+The user explicitly directed the categories to examine: token lifecycle,
+webhook replay, audit anchoring, Slack, replay semantics, compatibility,
+lockout resilience, execution-data trust, reverse proxy, soak, accessibility and
+CI. Those categories were supplied, not independently invented by OCX.
+
+Within those categories, implementation and tests exposed concrete behavior:
+
+- n8n replay with `loadWorkflow:true` resumes from the failed node with the
+  current definition while preserving upstream data; it is not a fresh run.
+  The first test design put the version marker upstream and produced a
+  misleading “v1” observation. It was corrected to put the marker in the
+  resumed node.
+- `loadWorkflow:false` retry re-ran the old v1 snapshot and failed after the
+  workflow was updated to v2, proving the operations differ.
+- The action DTO lost the new execution ID after reconciliation; evidence
+  exposed the gap and the DTO/result were fixed.
+- The audit anchor initially wrote an audit row after delivery, advancing the
+  head so “already anchored” never happened. State now lives on the anchor row.
+- The first soak job burst used an empty per-kind cap map and claimed no jobs.
+- Expanded E2E logins hit the production email limiter; limits are now
+  configurable and the E2E server uses test-appropriate values.
+- Faint text and danger pills failed axe contrast checks; both were fixed.
+- n8n 1.70.0 installation failed with out-of-memory on the 8 GB host and its
+  package declares Node ≤22 while the environment runs Node 24. Marked NOT
+  VERIFIED.
+
+### Decisions made without user direction
+
+- Keep the audit chain backward-compatible rather than rewriting history.
+- Derive an audit key from the encryption key ring when no dedicated key is
+  supplied, preserving “outside SQLite” without a new mandatory secret.
+- Store anchor delivery state on the anchor row, not in audit rows.
+- Use bounded progressive delay rather than removing throttling or adding Redis.
+- Keep tokens self-service for authenticated users, with admin-wide
+  inspection/revocation.
+- Use axe scans on representative screens, not a claim of full WCAG.
+
+### Failures and friction
+
+- The host ran out of memory during the n8n 1.x install; the Windows shell once
+  failed to start with “paging file too small.”
+- Process cleanup after restart remained manual; stale PID files/child processes
+  caused a transient startup failure.
+- Secret-redaction display again obscured whether a value was a placeholder;
+  hashes/booleans were used to inspect without printing secrets.
+
+### Unresolved external dependencies
+
+Real Slack credential, certified WORM anchor storage, hosted CI/TLS deployment,
+and a supported Node runtime for n8n 1.x. These are NOT VERIFIED, not simulated.
+
+## 6. Overall assessment
 
 OCX was effective for a full-stack, evidence-driven release task. It handled
 code changes, real provider provisioning, browser automation, test execution,

@@ -123,7 +123,7 @@ export async function registerDataRoutes(app: FastifyInstance, ctx: AppContext):
     const user = requireUser(req);
     const actor = requireActor(req);
     const body = parse(connectionUpdateBody, req.body);
-    return connectionToDto(updateConnection(ctx, actor, user, req.params.id, body));
+    return connectionToDto(await updateConnection(ctx, actor, user, req.params.id, body));
   });
 
   app.delete<{ Params: { id: string }; Querystring: { confirmName?: string } }>(

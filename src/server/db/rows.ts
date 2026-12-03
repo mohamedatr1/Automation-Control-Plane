@@ -126,7 +126,11 @@ export interface ApiTokenRow {
   name: string;
   token_hash: string;
   read_only: number;
+  scopes_json: string;
   created_at: string;
+  expires_at: string | null;
+  legacy: number;
+  rotated_from: string | null;
   last_used_at: string | null;
   revoked_at: string | null;
 }

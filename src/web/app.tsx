@@ -8,7 +8,7 @@ import React, {
 } from 'react';
 import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import type { EnvironmentRef, MeResponse } from '../shared/types';
-import { api, setCsrfToken, errorText } from './api';
+import { api, ApiError, setCsrfToken, errorText } from './api';
 import {
   ErrorState,
   Loading,
@@ -267,7 +267,25 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
     (async () => {
       try {
-        const metaData = await api<Meta>('/meta');
+        // In development Vite can be ready before Fastify has finished
+        // migrations and started listening. A proxy 500/502/503 is transient,
+        // not a reason to show a permanent boot error.
+        let metaData: Meta | null = null;
+        let lastError: unknown = null;
+        for (let attempt = 0; attempt < 12; attempt += 1) {
+          try {
+            metaData = await api<Meta>('/meta');
+            break;
+          } catch (err) {
+            lastError = err;
+            const transient =
+              err instanceof TypeError ||
+              (err instanceof ApiError && [500, 502, 503, 504].includes(err.status));
+            if (!transient || attempt === 11) throw err;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+        if (!metaData) throw lastError;
         if (!mounted) return;
         setMeta(metaData);
         if (!metaData.setupRequired) {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, updateConnectionBaseUrl, type TestHarness } from '../helpers/harness';
 import { MockN8nServer } from '../helpers/mock-n8n';
-import { runConnectionSync } from '../../src/server/services/sync';
+import { runConnectionSync, recoverInterruptedSyncRuns } from '../../src/server/services/sync';
 
 let h: TestHarness;
 let server: MockN8nServer | undefined;
@@ -110,6 +110,37 @@ describe('execution window without provider time filters', () => {
     ) as { executionResume: unknown; executionResumeAttempts: number };
     expect(state.executionResume).toBeNull();
     expect(state.executionResumeAttempts).toBe(0);
+  });
+
+  it('closes a recent running sync immediately only at startup recovery', () => {
+    const now = new Date().toISOString();
+    h.ctx.db
+      .prepare(
+        `INSERT INTO sync_runs (id, connection_id, environment_id, trigger, status, started_at)
+         VALUES ('sync_kill_test', ?, ?, 'manual', 'running', ?)`,
+      )
+      .run(h.connection.id, h.environment.id, now);
+    expect(recoverInterruptedSyncRuns(h.ctx)).toBe(0);
+    expect(recoverInterruptedSyncRuns(h.ctx, { all: true })).toBe(1);
+    const row = h.ctx.db.prepare('SELECT status, error_code FROM sync_runs WHERE id = ?').get(
+      'sync_kill_test',
+    ) as { status: string; error_code: string };
+    expect(row).toEqual({ status: 'failed', error_code: 'INTERRUPTED' });
+  });
+
+  it('closes the sync run when adapter setup fails before the sync loop', async () => {
+    h.ctx.db.prepare('UPDATE connections SET secret_key_id = ? WHERE id = ?').run('missing-key', h.connection.id);
+    await expect(
+      runConnectionSync(h.ctx, h.connection.id, {
+        trigger: 'manual',
+        actor: { type: 'system', id: null, label: 'test', ipHash: null },
+      }),
+    ).rejects.toBeTruthy();
+    const row = h.ctx.db
+      .prepare('SELECT status, error_code FROM sync_runs ORDER BY started_at DESC LIMIT 1')
+      .get() as { status: string; error_code: string };
+    expect(row.status).toBe('failed');
+    expect(row.error_code).toBeTruthy();
   });
 
   it('does not persist a cursor loop', async () => {

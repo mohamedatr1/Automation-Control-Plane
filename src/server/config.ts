@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -34,7 +34,22 @@ const envSchema = z.object({
   APP_ENCRYPTION_KEY_ID: z.string().default('k1'),
   APP_ENCRYPTION_KEYS: z.string().optional(),
   SESSION_TTL_HOURS: int(12, 1, 24 * 30),
+  API_TOKEN_DEFAULT_DAYS: int(30, 1, 3650),
+  API_TOKEN_MAX_DAYS: int(365, 1, 3650),
+  LOGIN_MAX_DELAY_SECONDS: int(60, 1, 300),
+  LOGIN_IP_LIMIT: int(20, 1, 1000),
+  LOGIN_EMAIL_LIMIT: int(10, 1, 1000),
   SETUP_TOKEN: z.string().optional(),
+  TRUST_PROXY_HOPS: int(0, 0, 10),
+  TRUST_PROXY_ADDRESSES: z.string().default(''),
+  ORGANIZATION_ID: z.string().min(1).max(120).default('default'),
+  AUDIT_HMAC_KEY: z.string().optional(),
+  AUDIT_HMAC_KEY_ID: z.string().min(1).max(64).default('audit-v1'),
+  AUDIT_HMAC_KEYS: z.string().optional(),
+  AUDIT_ANCHOR_URL: z.string().url().optional(),
+  AUDIT_ANCHOR_SECRET: z.string().min(16).max(500).optional(),
+  AUDIT_ANCHOR_KEY_ID: z.string().min(1).max(64).default('anchor-v1'),
+  AUDIT_ANCHOR_TIMEOUT_MS: int(10000, 1000, 120000),
   ALLOW_INSECURE_HTTP: bool(false),
   ALLOW_PRIVATE_NETWORK: bool(false),
   EGRESS_ALLOWLIST: z.string().default(''),
@@ -85,7 +100,27 @@ export type AppConfig = {
   encryptionKeys: Record<string, Buffer>;
   activeKeyId: string;
   sessionTtlHours: number;
+  token: {
+    defaultDays: number;
+    maxDays: number;
+  };
+  login: {
+    maxDelaySeconds: number;
+    ipLimit: number;
+    emailLimit: number;
+  };
   setupToken: string | null;
+  trustProxyHops: number;
+  trustProxyAddresses: string[];
+  organizationId: string;
+  auditKeys: Record<string, Buffer>;
+  activeAuditKeyId: string;
+  auditAnchor: {
+    url: string | null;
+    secret: string | null;
+    keyId: string;
+    timeoutMs: number;
+  };
   allowInsecureHttp: boolean;
   allowPrivateNetwork: boolean;
   egressAllowlist: string[];
@@ -210,6 +245,43 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!encryptionKeys[activeKeyId]) {
     throw new Error(`APP_ENCRYPTION_KEY_ID "${activeKeyId}" does not exist in APP_ENCRYPTION_KEYS`);
   }
+
+  // Audit HMAC keys are separate from SQLite. Dedicated keys are preferred;
+  // otherwise derive a distinct audit key from each configured encryption key
+  // so the existing key ring can verify old audit rows during rotation.
+  const auditKeys: Record<string, Buffer> = {};
+  if (e.AUDIT_HMAC_KEYS && e.AUDIT_HMAC_KEYS.trim()) {
+    let raw: Record<string, string>;
+    try {
+      raw = JSON.parse(e.AUDIT_HMAC_KEYS) as Record<string, string>;
+    } catch {
+      throw new Error('AUDIT_HMAC_KEYS must be a JSON object of keyId -> base64 key');
+    }
+    for (const [id, value] of Object.entries(raw)) {
+      const key = Buffer.from(value, 'base64');
+      if (key.length !== 32) throw new Error(`AUDIT_HMAC_KEYS.${id} must decode to 32 bytes`);
+      auditKeys[id] = key;
+    }
+  }
+  if (e.AUDIT_HMAC_KEY) {
+    const key = Buffer.from(e.AUDIT_HMAC_KEY, 'base64');
+    if (key.length !== 32) throw new Error('AUDIT_HMAC_KEY must decode to 32 bytes');
+    auditKeys[e.AUDIT_HMAC_KEY_ID] = key;
+  }
+  if (Object.keys(auditKeys).length === 0) {
+    for (const [id, key] of Object.entries(encryptionKeys)) {
+      auditKeys[id] = createHash('sha256').update(`audit-hmac-v1:${id}:`).update(key).digest();
+    }
+  }
+  const activeAuditKeyId = auditKeys[e.AUDIT_HMAC_KEY_ID]
+    ? e.AUDIT_HMAC_KEY_ID
+    : Object.keys(auditKeys)[0]!;
+  if (e.API_TOKEN_DEFAULT_DAYS > e.API_TOKEN_MAX_DAYS) {
+    throw new Error('API_TOKEN_DEFAULT_DAYS must not exceed API_TOKEN_MAX_DAYS');
+  }
+  if (e.AUDIT_ANCHOR_URL && !e.AUDIT_ANCHOR_SECRET) {
+    throw new Error('AUDIT_ANCHOR_SECRET is required when AUDIT_ANCHOR_URL is configured');
+  }
   if (e.COOKIE_SECURE && !e.APP_ORIGIN.startsWith('https://')) {
     throw new Error('COOKIE_SECURE=true requires an https:// APP_ORIGIN');
   }
@@ -237,7 +309,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     encryptionKeys,
     activeKeyId,
     sessionTtlHours: e.SESSION_TTL_HOURS,
+    token: {
+      defaultDays: e.API_TOKEN_DEFAULT_DAYS,
+      maxDays: e.API_TOKEN_MAX_DAYS,
+    },
+    login: {
+      maxDelaySeconds: e.LOGIN_MAX_DELAY_SECONDS,
+      ipLimit: e.LOGIN_IP_LIMIT,
+      emailLimit: e.LOGIN_EMAIL_LIMIT,
+    },
     setupToken: e.SETUP_TOKEN?.trim() || null,
+    trustProxyHops: e.TRUST_PROXY_HOPS,
+    trustProxyAddresses: e.TRUST_PROXY_ADDRESSES.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    organizationId: e.ORGANIZATION_ID,
+    auditKeys,
+    activeAuditKeyId,
+    auditAnchor: {
+      url: e.AUDIT_ANCHOR_URL ?? null,
+      secret: e.AUDIT_ANCHOR_SECRET ?? null,
+      keyId: e.AUDIT_ANCHOR_KEY_ID,
+      timeoutMs: e.AUDIT_ANCHOR_TIMEOUT_MS,
+    },
     allowInsecureHttp: e.ALLOW_INSECURE_HTTP,
     allowPrivateNetwork: e.ALLOW_PRIVATE_NETWORK,
     egressAllowlist: e.EGRESS_ALLOWLIST.split(',').map((s) => s.trim()).filter(Boolean),

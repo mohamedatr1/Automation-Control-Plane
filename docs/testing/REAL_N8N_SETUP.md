@@ -37,7 +37,7 @@ PowerShell (the environment used for the recorded evidence):
 
 ```powershell
 $env:Path = "F:\MovedFromC\npm-global;$env:Path"   # or wherever n8n is installed
-$env:N8N_USER_FOLDER = "D:\n8n-live"
+$env:N8N_USER_FOLDER = "D:\n8n"                    # parent folder; n8n creates .n8n inside it
 $env:N8N_PORT = "5678"
 $env:N8N_HOST = "127.0.0.1"
 $env:N8N_PROTOCOL = "http"
@@ -46,10 +46,18 @@ $env:N8N_DIAGNOSTICS_ENABLED = "false"
 $env:N8N_VERSION_NOTIFICATIONS_ENABLED = "false"
 $env:GENERIC_TIMEZONE = "UTC"
 $env:TZ = "UTC"
+# On an 8 GB Windows host, n8n can abort with "young object promotion failed"
+# when V8 cannot commit its default semi-space. This bounded profile is stable
+# for the control-plane test instance:
+$env:NODE_OPTIONS = "--max-old-space-size=384 --max-semi-space-size=2"
 
 New-Item -ItemType Directory -Force -Path $env:N8N_USER_FOLDER | Out-Null
 n8n start
 ```
+
+`N8N_USER_FOLDER` is the **parent** directory. Setting it to
+`D:\n8n\.n8n` makes n8n create `D:\n8n\.n8n\.n8n`, which looks like a fresh
+instance and rejects keys from the real data folder.
 
 Equivalent POSIX invocation:
 
@@ -286,3 +294,7 @@ These behaviors were observed on n8n 2.17.3 and are handled by the adapter:
 See [../FINAL_COMPLETION_AUDIT.md](../FINAL_COMPLETION_AUDIT.md) for the
 criterion-by-criterion status and [../../FINAL_REPORT.md](../../FINAL_REPORT.md)
 for the release summary.
+
+Replay semantics have their own live drill in
+[REPLAY_LIVE_VALIDATION.md](REPLAY_LIVE_VALIDATION.md). The tested version matrix
+is in [N8N_COMPATIBILITY_MATRIX.md](N8N_COMPATIBILITY_MATRIX.md).

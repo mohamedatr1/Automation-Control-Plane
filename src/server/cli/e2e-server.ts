@@ -27,10 +27,13 @@ process.env.DEMO_MODE = 'true';
 process.env.APP_ENCRYPTION_KEY = randomBytes(32).toString('base64');
 process.env.APP_ENCRYPTION_KEY_ID = 'e2e';
 process.env.WORKER_ENABLED = 'true';
+process.env.LOGIN_IP_LIMIT = '1000';
+process.env.LOGIN_EMAIL_LIMIT = '1000';
 
 async function main(): Promise<void> {
   const { loadConfig } = await import('../config.js');
   const { openDatabase, runMigrations, closeDatabase } = await import('../db/index.js');
+  const { configureAuditFromConfig } = await import('../services/audit.js');
   const { createLogger } = await import('../lib/logger.js');
   const { buildServer } = await import('../api/server.js');
   const { Worker } = await import('../worker.js');
@@ -49,6 +52,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const db = openDatabase(config.dbPath);
   runMigrations(db, config.migrationsDir);
+  configureAuditFromConfig(db, config);
   const log = createLogger(config);
   const ctx = { db, config, log };
 

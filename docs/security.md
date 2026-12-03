@@ -68,14 +68,17 @@ Residual risk: if `ALLOW_PRIVATE_NETWORK=true`, a manager can point a connection
 ## Audit integrity
 
 - `audit_log` and `incident_events` have `BEFORE UPDATE` and `BEFORE DELETE` triggers that abort.
-- Each audit row stores `prev_hash` and `hash = SHA-256(prev_hash + canonical JSON(payload))`.
-- `npm run verify:audit` and `POST /api/v1/audit/verify` recompute the chain. Verification writes its own audit entry.
-- A privileged actor with raw DB access can drop triggers, recompute the unkeyed SHA-256 chain, and tamper without detection. The chain detects naive edits/deletions, not a capable DB writer. It cannot detect truncation of the tail from hashes alone. Export the head hash and count to external storage if that threat matters; a keyed HMAC/anchor is the planned hardening.
+- New audit rows use HMAC-SHA256 over `prev_hash + canonical JSON(payload)` with a key held outside SQLite. Each row records `hash_version` and `key_id`.
+- Existing SHA-256 entries remain verifiable. Verification requires the key for each keyed row; a missing key fails verification.
+- `npm run verify:audit` and `POST /api/v1/audit/verify` recompute the chain and check the latest externally recorded anchor head for tail rollback.
+- Durable `audit.anchor` jobs deliver signed chain heads to an independent sink when `AUDIT_ANCHOR_URL` is configured. Without an external sink, anchors remain pending and external tamper resistance is **not verified**.
+- A privileged host attacker who controls both the database and the audit key can still rewrite history. External anchoring is the mitigation and must actually be configured.
 
 ## Notification webhook security
 
-- Generic webhooks support an HMAC-SHA256 signature: `X-ACP-Signature: sha256=<hex>` over the exact JSON body. The secret is encrypted at rest. The signature has no timestamp/nonce, so a captured delivery can be replayed; restrict receiver exposure and add timestamp verification if needed.
-- Slack incoming webhook URLs are themselves secrets; they are encrypted and never shown after creation.
+- Generic webhooks use a versioned HMAC-SHA256 signature over timestamp, nonce, method, path, event ID and the exact body hash. Headers include `x-acp-signature`, `x-acp-timestamp`, `x-acp-nonce`, `x-acp-event-id` and `x-acp-key-id`.
+- Receivers must enforce a clock-skew window and reject replayed nonces. The example receiver demonstrates this; persistent nonce storage is the receiver's responsibility.
+- Slack incoming webhook URLs are themselves secrets; they are encrypted and never shown after creation. Slack does not use the generic signature scheme.
 - Delivery distinguishes accepted, delivered, failed and unknown. A timeout is not treated as failure or success.
 - Retries are bounded; permanent 4xx responses fail immediately.
 
@@ -88,20 +91,25 @@ Residual risk: if `ALLOW_PRIVATE_NETWORK=true`, a manager can point a connection
 
 ## Rate limiting and abuse
 
-- Login: per-IP and per-account fixed windows plus DB-backed lockout.
+- Login: per-IP and per-account fixed windows plus a bounded progressive delay (maximum `LOGIN_MAX_DELAY_SECONDS`). There is no permanent unauthenticated lockout.
+- Administrators can clear a user's delay from the user administration API (`POST /api/v1/users/:id/unlock`), and the action is audited.
 - Setup: bounded attempts.
 - Authenticated mutations: per-user fixed window.
 - Provider calls: client-side spacing and `429` handling.
-- Limitation: in-process only. A multi-process deployment must move limits to shared storage or the edge.
+- The in-process limiter expires stale buckets and evicts the oldest entries at capacity, bounding memory.
+- Limitation: in-process only. A multi-process deployment must move limits to shared storage or the edge. Trust only an explicit proxy-hop count behind a proxy that overwrites forwarding headers.
 
 ## Deployment hardening checklist
 
 - [ ] `NODE_ENV=production`, `COOKIE_SECURE=true`, HTTPS origin.
 - [ ] Unique `APP_ENCRYPTION_KEY` in a secret manager; backups stored separately.
 - [ ] `SETUP_TOKEN` set for first boot; removed/rotated afterwards.
+- [ ] Separate `AUDIT_HMAC_KEY` stored outside SQLite and backed up separately.
+- [ ] `AUDIT_ANCHOR_URL`/`AUDIT_ANCHOR_SECRET` configured to an independent append-only sink; anchor delivery monitored.
+- [ ] API token default/max lifetime reviewed; legacy tokens rotated before their transition expiry.
 - [ ] `ALLOW_INSECURE_HTTP=false`.
 - [ ] `ALLOW_PRIVATE_NETWORK` only if required for internal n8n; document it.
-- [ ] Reverse proxy trusts only your proxy; set `TRUST_PROXY` accordingly.
+- [ ] Reverse proxy trusts only your proxy; set `TRUST_PROXY` and an exact `TRUST_PROXY_HOPS`, and ensure it overwrites forwarding headers.
 - [ ] Service runs as a non-root user; data directory permissions restricted.
 - [ ] Backups scheduled and restore tested.
 - [ ] Monitoring on `/api/health`, dead-letter jobs, sync failures and disk.

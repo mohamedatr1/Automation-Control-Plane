@@ -267,7 +267,7 @@ export class N8nAdapter implements ProviderAdapter {
     }
     if (revealRes.status !== 200) return parsed;
     const revealed = parseExecution(revealRes.body);
-    return revealed.error ? revealed : parsed;
+    return revealed.error ? { ...revealed, revealed: true } : parsed;
   }
 
   async retryExecution(id: string, options: { loadWorkflow: boolean }): Promise<RetryResult> {

@@ -66,6 +66,8 @@ A successful mutation is **not** reported as completed until `GET /workflows/{id
 
 A successful retry response returns a **new execution ID**. The action becomes `accepted`, not `completed`. It reconciles only when that execution is observed terminal. If the provider returns 200 without a new ID, the action becomes `unknown`.
 
+Live 2.17.3 evidence is in [testing/REPLAY_LIVE_VALIDATION.md](testing/REPLAY_LIVE_VALIDATION.md). The important nuance: replay resumes from the failed position with the current node definition and preserved upstream data; it is **not** a fresh workflow run. A retry of the same failed execution used the old v1 snapshot and failed after the workflow had been updated to v2.
+
 ## Error and pagination behavior
 
 - `401` → credential rejected; connection status `auth_failed`. No blind retry with the same key.
@@ -95,3 +97,4 @@ A controlled fixture is **not proof of a live integration**. Claims of a live n8
 - `includeData` may be redacted or omitted by n8n for oversized or restricted executions. The control plane records "detail unavailable" rather than inventing an error.
 - Execution time filters (`startedAfter`/`startedBefore`) exist on some n8n releases and are rejected by others (2.17.3 rejects them). The adapter probes support once per run. When unsupported, it pages through executions and applies the time window locally; a capped traversal stores a resume cursor.
 - If n8n's redaction policy removes the error object, the control plane records the detail as unavailable. Set `N8N_REVEAL_EXECUTION_DATA=true` (and grant `execution:reveal`) only if policy permits reading revealed execution data; a 403 from the reveal request is detected and not retried for every execution.
+- Tested version matrix: [testing/N8N_COMPATIBILITY_MATRIX.md](testing/N8N_COMPATIBILITY_MATRIX.md). Only n8n 2.17.3 is live-certified.

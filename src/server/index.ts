@@ -34,6 +34,8 @@ async function main(): Promise<void> {
 
   const db = openDatabase(config.dbPath);
   const ctx = { db, config, log };
+  const { configureAuditFromConfig } = await import('./services/audit.js');
+  configureAuditFromConfig(db, config);
 
   const pending = fs.existsSync(config.migrationsDir) ? listMigrations(config.migrationsDir) : [];
   const appliedCount = (() => {

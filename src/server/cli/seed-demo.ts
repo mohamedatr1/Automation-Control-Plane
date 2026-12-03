@@ -16,7 +16,7 @@ import { ensureDefaultAlertRules, evaluateAlerts } from '../services/alerts.js';
 import { updateWorkflowMetadata } from '../services/workflows.js';
 import { addIncidentNote, createIncident, updateIncident } from '../services/incidents.js';
 import { setSetting } from '../services/settings.js';
-import { recordAudit } from '../services/audit.js';
+import { recordAudit, configureAuditFromConfig } from '../services/audit.js';
 
 const SAMPLE_ENV_NAME = 'Sample n8n Estate';
 const SAMPLE_TEAM_NAME = 'Sample Operations';
@@ -99,6 +99,7 @@ async function main(): Promise<void> {
   const log = createLogger(config);
   const db = openDatabase(config.dbPath);
   const ctx: AppContext = { db, config, log };
+  configureAuditFromConfig(db, config);
   try {
     runMigrations(db, config.migrationsDir);
     const existingSample = db.prepare('SELECT id, name FROM environments WHERE is_sample = 1 LIMIT 1').get() as

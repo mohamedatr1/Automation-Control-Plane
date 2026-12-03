@@ -71,6 +71,8 @@ export interface ProviderExecution {
   retrySuccessId: string | null;
   error: ProviderExecutionError | null;
   data: unknown;
+  /** True when this detail required the explicit reveal opt-in. */
+  revealed?: boolean;
 }
 
 export interface ProviderPage<T> {

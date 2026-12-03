@@ -28,9 +28,14 @@ interface ApiToken {
   id: string;
   name: string;
   readOnly: boolean;
+  scopes: string[];
   createdAt: string;
+  expiresAt: string;
+  legacy: boolean;
+  expired: boolean;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  rotatedFrom: string | null;
 }
 
 interface PolicyRow {
@@ -98,8 +103,10 @@ export function SettingsPage() {
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState<'owner' | 'member'>('member');
   const [tokenOpen, setTokenOpen] = useState(false);
-  const [tokenForm, setTokenForm] = useState({ name: '', readOnly: false });
+  const [tokenForm, setTokenForm] = useState({ name: '', readOnly: false, expiresInDays: 30, currentPassword: '' });
   const [tokenPlaintext, setTokenPlaintext] = useState<string | null>(null);
+  const [rotateToken, setRotateToken] = useState<ApiToken | null>(null);
+  const [rotateForm, setRotateForm] = useState({ currentPassword: '', expiresInDays: 30 });
   const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const [busy, setBusy] = useState(false);
   const [verify, setVerify] = useState<{ ok: boolean; checked: number; reason: string | null; gaps: number } | null>(null);
@@ -310,18 +317,42 @@ export function SettingsPage() {
                   <div className="table-wrap" style={{ border: 0 }}>
                     <table className="data" style={{ minWidth: 480 }}>
                       <thead>
-                        <tr><th>Name</th><th>Access</th><th>Last used</th><th /></tr>
+                        <tr><th>Name</th><th>Access</th><th>Expires</th><th>Last used</th><th /></tr>
                       </thead>
                       <tbody>
                         {tokens.data.data.map((token) => (
                           <tr key={token.id}>
                             <td>
                               <div className="cell-main">{token.name}</div>
-                              <div className="cell-sub">created {relativeTime(token.createdAt)}</div>
+                              <div className="cell-sub">
+                                created {relativeTime(token.createdAt)}
+                                {token.rotatedFrom ? ' · rotated' : ''}
+                              </div>
                             </td>
                             <td><Pill tone={token.readOnly ? 'info' : 'warn'}>{token.readOnly ? 'Read-only' : 'Read/write'}</Pill></td>
+                            <td className="small">
+                              {token.expired ? (
+                                <Pill tone="danger">expired</Pill>
+                              ) : token.legacy ? (
+                                <Pill tone="warn">legacy · {relativeTime(token.expiresAt)}</Pill>
+                              ) : (
+                                relativeTime(token.expiresAt)
+                              )}
+                            </td>
                             <td className="small">{token.revokedAt ? 'revoked' : relativeTime(token.lastUsedAt)}</td>
                             <td className="right">
+                              {!token.revokedAt && !token.expired && (
+                                <button
+                                  className="btn btn-sm"
+                                  style={{ marginRight: 8 }}
+                                  onClick={() => {
+                                    setRotateToken(token);
+                                    setRotateForm({ currentPassword: '', expiresInDays: 30 });
+                                  }}
+                                >
+                                  Rotate
+                                </button>
+                              )}
                               {!token.revokedAt && (
                                 <button
                                   className="btn btn-sm btn-danger"
@@ -858,7 +889,7 @@ export function SettingsPage() {
             <button className="btn" onClick={() => setTokenOpen(false)}>Cancel</button>
             <button
               className="btn btn-primary"
-              disabled={busy || !tokenForm.name}
+              disabled={busy || !tokenForm.name || !tokenForm.currentPassword}
               onClick={async () => {
                 setBusy(true);
                 setError(null);
@@ -869,7 +900,7 @@ export function SettingsPage() {
                   });
                   setTokenPlaintext(result.plaintext);
                   setTokenOpen(false);
-                  setTokenForm({ name: '', readOnly: false });
+                  setTokenForm({ name: '', readOnly: false, expiresInDays: 30, currentPassword: '' });
                   tokens.refresh();
                 } catch (err) {
                   setError(err);
@@ -885,11 +916,74 @@ export function SettingsPage() {
       >
         <div className="form-grid">
           <Field label="Token name" full><input className="input" value={tokenForm.name} onChange={(e) => setTokenForm({ ...tokenForm, name: e.target.value })} placeholder="CI reporting script" /></Field>
+          <Field label="Expires in days"><input className="input" type="number" min={1} max={3650} value={tokenForm.expiresInDays} onChange={(e) => setTokenForm({ ...tokenForm, expiresInDays: Number(e.target.value) })} /></Field>
+          <Field label="Current password (required)"><input className="input" type="password" autoComplete="current-password" value={tokenForm.currentPassword} onChange={(e) => setTokenForm({ ...tokenForm, currentPassword: e.target.value })} /></Field>
           <label className="checkbox full">
             <input type="checkbox" checked={tokenForm.readOnly} onChange={(e) => setTokenForm({ ...tokenForm, readOnly: e.target.checked })} />
             Read-only token (no mutations)
           </label>
           {Boolean(error) && <div className="full"><ErrorText error={error} /></div>}
+        </div>
+      </Modal>
+
+      <Modal
+        open={rotateToken !== null}
+        onClose={() => setRotateToken(null)}
+        title="Rotate API token"
+        footer={
+          <>
+            <button className="btn" onClick={() => setRotateToken(null)}>Cancel</button>
+            <button
+              className="btn btn-primary"
+              disabled={busy || !rotateForm.currentPassword}
+              onClick={async () => {
+                if (!rotateToken) return;
+                setBusy(true);
+                setError(null);
+                try {
+                  const result = await api<ApiToken & { plaintext: string }>(`/v1/tokens/${rotateToken.id}/rotate`, {
+                    method: 'POST',
+                    body: rotateForm,
+                  });
+                  setTokenPlaintext(result.plaintext);
+                  setRotateToken(null);
+                  tokens.refresh();
+                } catch (err) {
+                  setError(err);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? 'Rotating…' : 'Rotate token'}
+            </button>
+          </>
+        }
+      >
+        <div className="stack-sm">
+          <div className="banner banner-warn">
+            <span>The old token is revoked immediately. The new token is shown once.</span>
+          </div>
+          <Field label="Current password (required)">
+            <input
+              className="input"
+              type="password"
+              autoComplete="current-password"
+              value={rotateForm.currentPassword}
+              onChange={(e) => setRotateForm({ ...rotateForm, currentPassword: e.target.value })}
+            />
+          </Field>
+          <Field label="New expiry in days">
+            <input
+              className="input"
+              type="number"
+              min={1}
+              max={3650}
+              value={rotateForm.expiresInDays}
+              onChange={(e) => setRotateForm({ ...rotateForm, expiresInDays: Number(e.target.value) })}
+            />
+          </Field>
+          {Boolean(error) && <ErrorText error={error} />}
         </div>
       </Modal>
 

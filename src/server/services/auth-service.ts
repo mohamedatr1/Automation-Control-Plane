@@ -10,9 +10,6 @@ import { nowIso } from '../lib/time.js';
 import type { AuditActor } from '../services/audit.js';
 import { recordAudit } from '../services/audit.js';
 
-const MAX_FAILED_LOGINS = 8;
-const LOCK_MINUTES = 15;
-
 // A dummy hash keeps failed-login timing similar for unknown accounts.
 const DUMMY_HASH = hashPassword('this-is-not-a-real-password-42');
 
@@ -169,15 +166,17 @@ export function login(
     throw errors.unauthorized('Invalid email or password');
   }
   if (!verifyPassword(password, row.password_hash)) {
-    const failed = row.failed_login_count + 1;
-    const lock = failed >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null;
+    const failed = Math.min(row.failed_login_count + 1, 1000);
+    const delaySeconds =
+      failed >= 3 ? Math.min(ctx.config.login.maxDelaySeconds, 2 ** Math.min(failed - 3, 6)) : 0;
+    const lock = delaySeconds > 0 ? new Date(Date.now() + delaySeconds * 1000).toISOString() : null;
     ctx.db
       .prepare('UPDATE users SET failed_login_count = ?, locked_until = ?, updated_at = ? WHERE id = ?')
       .run(failed, lock, now, row.id);
     recordAudit(ctx.db, failActor, 'auth.login_failed', {
       targetType: 'user',
       targetId: row.id,
-      metadata: { reason: 'bad_password', failedAttempts: failed, locked: Boolean(lock) },
+      metadata: { reason: 'bad_password', failedAttempts: failed, delaySeconds },
     });
     throw errors.unauthorized('Invalid email or password');
   }

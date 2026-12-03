@@ -16,7 +16,8 @@ import type {
 import { parseJson } from '../db/rows.js';
 import type { AuthUser } from '../auth/access.js';
 import { assertEnvRole, listAccessibleEnvironments } from '../auth/access.js';
-import { encryptSecret, decryptSecret, hmacSha256Hex } from '../lib/crypto.js';
+import { encryptSecret, decryptSecret } from '../lib/crypto.js';
+import { signWebhook } from '../lib/webhook-signature.js';
 import { AppError, errors } from '../lib/errors.js';
 import { resolveAndValidateHost, validateUrlSyntax } from '../lib/egress.js';
 import { guardedAgent } from '../lib/egress.js';
@@ -30,6 +31,7 @@ import { recordAudit } from './audit.js';
 export interface ChannelConfig {
   url: string;
   signingSecret?: string;
+  signingSecretId?: string;
 }
 
 /**
@@ -149,6 +151,7 @@ export interface ChannelInput {
   kind: NotificationChannelRow['kind'];
   url: string;
   signingSecret?: string;
+  signingSecretId?: string;
   enabled?: boolean;
 }
 
@@ -167,6 +170,7 @@ export async function createChannel(
   const config: ChannelConfig = {
     url: input.url.trim(),
     ...(input.signingSecret ? { signingSecret: input.signingSecret } : {}),
+    ...(input.signingSecretId ? { signingSecretId: input.signingSecretId } : {}),
   };
   await validateChannelConfig(ctx, input.kind, config);
   const id = newId('chan');
@@ -224,8 +228,13 @@ export async function updateChannel(
       : current.signingSecret
         ? { signingSecret: current.signingSecret }
         : {}),
+    ...(input.signingSecretId !== undefined
+      ? { signingSecretId: input.signingSecretId }
+      : current.signingSecretId
+        ? { signingSecretId: current.signingSecretId }
+        : {}),
   };
-  if (input.url !== undefined || input.signingSecret !== undefined) {
+  if (input.url !== undefined || input.signingSecret !== undefined || input.kind !== undefined) {
     await validateChannelConfig(ctx, input.kind ?? row.kind, config);
   }
   if (input.name !== undefined && !input.name.trim()) throw errors.validation('Channel name cannot be empty');
@@ -651,9 +660,26 @@ export async function dispatchDueNotifications(
     );
     const headers: Record<string, string> = { 'user-agent': 'automation-control-plane/1.0' };
     if (channel.kind === 'generic_webhook') {
+      const eventId = notification.alert_event_id;
+      const body = JSON.stringify(payload);
+      const path = (() => {
+        try {
+          const url = new URL(config.url);
+          return `${url.pathname}${url.search}`;
+        } catch {
+          return '/';
+        }
+      })();
       headers['x-acp-event'] = 'alert';
       if (config.signingSecret) {
-        headers['x-acp-signature'] = `sha256=${hmacSha256Hex(config.signingSecret, JSON.stringify(payload))}`;
+        const signed = signWebhook(config.signingSecret, {
+          method: 'POST',
+          path,
+          eventId,
+          body,
+        });
+        Object.assign(headers, signed.headers);
+        headers['x-acp-key-id'] = config.signingSecretId ?? 'v1';
       }
     }
     const attemptNo = notification.attempts;
@@ -766,7 +792,23 @@ export async function testChannel(
         };
   const headers: Record<string, string> = {};
   if (channel.kind === 'generic_webhook' && config.signingSecret) {
-    headers['x-acp-signature'] = `sha256=${hmacSha256Hex(config.signingSecret, JSON.stringify(payload))}`;
+    const body = JSON.stringify(payload);
+    const path = (() => {
+      try {
+        const url = new URL(config.url);
+        return `${url.pathname}${url.search}`;
+      } catch {
+        return '/';
+      }
+    })();
+    const signed = signWebhook(config.signingSecret, {
+      method: 'POST',
+      path,
+      eventId: `test-${Date.now()}`,
+      body,
+    });
+    Object.assign(headers, signed.headers);
+    headers['x-acp-key-id'] = config.signingSecretId ?? 'v1';
   }
   const outcome = await deliver(ctx, channel, payload, config, headers);
   recordAudit(ctx.db, actor, 'notification_channel.tested', {

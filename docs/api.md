@@ -7,7 +7,7 @@ Base path: `/api`. All responses are JSON unless noted. The console is served fr
 Two modes:
 
 1. **Browser session** — `POST /api/auth/login` sets an `acp_session` cookie. Mutations must include `x-csrf-token` with the value returned by login or `GET /api/auth/me`.
-2. **Bearer token** — `Authorization: Bearer acp_...`. Tokens are created under **Settings → Profile & tokens**. They inherit the user's environment roles; read-only tokens are rejected on mutations. CSRF is not required for bearer auth.
+2. **Bearer token** — `Authorization: Bearer acp_...`. Tokens are created under **Settings → Profile & tokens**. They inherit the user's environment roles; read-only tokens are rejected on mutations. CSRF is not required for bearer auth. Creating or rotating a token requires the current password. Tokens have mandatory expiry; expired/revoked tokens return 401.
 
 `GET /api/health` and `GET /api/meta` are public. `POST /api/setup` is available only before any user exists and requires `x-setup-token` in production.
 
@@ -30,9 +30,9 @@ Two modes:
 | 401 | no or invalid session/token |
 | 403 | authenticated but not authorized, CSRF/origin failure, read-only token mutation |
 | 404 | resource not found or outside your access boundary |
-| 409 | state conflict, duplicate retry, account lockout-adjacent conflicts |
+| 409 | state conflict or duplicate retry |
 | 422 | validation failed or provider capability unavailable |
-| 429 | local rate limit or account lockout |
+| 429 | local rate limit or login delay |
 | 502/504 | provider failure/timeout |
 
 List endpoints use `limit` (1–200, default 50) and `offset` and return `{ data, total, limit, offset }`.
@@ -168,14 +168,16 @@ Statuses and meaning:
 
 Rule types and config: `consecutive_failures {threshold, windowMinutes}`, `failure_rate {thresholdPercent, minExecutions, windowMinutes}`, `stuck_execution {afterMinutes}`, `sync_failure {staleMinutes}`, `no_recent_success {hours}`.
 
-Channel kinds: `slack_webhook` (incoming webhook URL) and `generic_webhook` (JSON POST; optional HMAC signing secret sent as `X-ACP-Signature: sha256=<hex>`).
+Channel kinds: `slack_webhook` (incoming webhook URL) and `generic_webhook` (JSON POST). Generic webhooks support a v1 HMAC signature with timestamp, nonce, event ID and key ID. See [testing/WEBHOOK_SIGNATURE_VALIDATION.md](testing/WEBHOOK_SIGNATURE_VALIDATION.md).
 
 ## Audit and reports
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/v1/audit` | scoped to accessible environments unless admin; filters action/actor/date |
-| POST | `/api/v1/audit/verify` | admin; recomputes hash chain |
+| POST | `/api/v1/audit/verify` | admin; recomputes keyed chain and checks the anchored head |
+| GET | `/api/v1/audit/anchor` | admin; anchor configuration, latest anchor and counts |
+| POST | `/api/v1/audit/anchor` | admin; anchor the current audit head now |
 | GET | `/api/v1/reports/overview?days=30&environmentId=` | metrics described in [metrics.md](metrics.md) |
 | GET | `/api/v1/reports/executions.csv` | CSV download |
 | GET | `/api/v1/reports/audit.csv` | CSV download |
@@ -188,12 +190,16 @@ Channel kinds: `slack_webhook` (incoming webhook URL) and `generic_webhook` (JSO
 | GET/POST | `/api/v1/users` | admin |
 | PATCH | `/api/v1/users/:id` | admin; cannot deactivate/demote self or the last admin |
 | POST | `/api/v1/users/:id/reset-password` | admin; revokes sessions |
+| POST | `/api/v1/users/:id/unlock` | admin; clears progressive login delay and failed counters; audited |
 | GET | `/api/v1/teams` | authenticated |
 | POST | `/api/v1/teams` | admin |
 | GET/POST | `/api/v1/teams/:id/members` | team owner or admin |
 | DELETE | `/api/v1/teams/:id/members/:userId` | team owner or admin; last owner protected |
-| GET/POST | `/api/v1/tokens` | self |
-| DELETE | `/api/v1/tokens/:id` | self; revocation |
+| GET/POST | `/api/v1/tokens` | self; creation requires `currentPassword` and `expiresInDays` |
+| POST | `/api/v1/tokens/:id/rotate` | self; requires `currentPassword`; revokes old token, returns new secret once |
+| DELETE | `/api/v1/tokens/:id` | self or admin; revocation |
+| GET | `/api/v1/admin/tokens` | admin; inspect all tokens, including legacy/expired state |
+| DELETE | `/api/v1/admin/tokens/:id` | admin; revoke any token |
 | GET | `/api/v1/system/status` | admin |
 | GET/PATCH | `/api/v1/system/settings` | admin |
 | POST | `/api/v1/system/recover-sync` | admin; closes interrupted sync runs |

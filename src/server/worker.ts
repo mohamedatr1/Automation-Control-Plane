@@ -30,6 +30,7 @@ import {
 import { applyRetention, pruneSyncRuns } from './services/retention.js';
 import { buildAdapter, providerCapabilities } from './providers/index.js';
 import { recordAudit } from './services/audit.js';
+import { anchorAuditHead } from './services/audit-anchor.js';
 import { cleanupExpiredSessions } from './auth/sessions.js';
 import { pruneJobs } from './services/jobs.js';
 
@@ -42,6 +43,7 @@ const JOB_CAPS: Record<string, number> = {
   'action.reconcile': 2,
   'actions.reconcile': 1,
   'actions.reconcile.all': 1,
+  'audit.anchor': 1,
   'retention.apply': 1,
   'jobs.prune': 1,
   'sessions.cleanup': 1,
@@ -71,7 +73,7 @@ export class Worker {
   async start(): Promise<void> {
     if (this.running) return;
     this.running = true;
-    const recovered = recoverInterruptedSyncRuns(this.ctx);
+    const recovered = recoverInterruptedSyncRuns(this.ctx, { all: true });
     const expiredJobs = recoverExpiredJobs(this.ctx.db);
     const stuckActions = recoverStuckActions(this.ctx);
     const stuckNotifications = recoverStuckNotifications(this.ctx);
@@ -126,6 +128,8 @@ export class Worker {
       periodic('notifications.dispatch', `notifications:${notifBucket}`, {}, 2);
       const reconcileBucket = Math.floor(now / (ctx.config.worker.reconcileIntervalSeconds * 1000));
       periodic('actions.reconcile.all', `actions-reconcile-all:${reconcileBucket}`, {}, 2);
+      const anchorBucket = Math.floor(now / (5 * 60_000));
+      periodic('audit.anchor', `audit-anchor:${anchorBucket}`, {}, 3);
 
       const connections = ctx.db
         .prepare(
@@ -323,6 +327,15 @@ export class Worker {
             0
           ) {
             ctx.log.info({ ...result, prunedSyncRuns }, 'retention applied');
+          }
+          break;
+        }
+        case 'audit.anchor': {
+          const result = await anchorAuditHead(ctx);
+          if (result.status === 'failed') {
+            ctx.log.warn({ ...result }, 'audit anchor delivery failed');
+          } else if (result.created) {
+            ctx.log.info({ ...result }, 'audit anchor recorded');
           }
           break;
         }

@@ -6,22 +6,37 @@ All notable changes are documented here. This project follows semantic versionin
 
 ### Added
 
-- Real n8n 2.17.3 live verification harness (`scripts/live-n8n/`) covering connection, pagination, error evidence, retry, approval-gated activation/deactivation and ambiguous mutations.
-- `N8N_REVEAL_EXECUTION_DATA` opt-in for instances that policy-redact execution detail; reveal is 403-aware and never enabled by default.
-- Tests for unsupported execution time filters, out-of-order timestamps, resume clearing, cursor loops, IPv4-mapped IPv6 SSRF and archived-environment denial.
+- API token lifecycle: mandatory expiry, current-password re-authentication, rotation, legacy migration (90-day transition), last-used/expiry visibility, admin inspection/revocation.
+- Versioned generic-webhook signature with timestamp, nonce, event ID, key ID, constant-time verification and a reproducible receiver example.
+- Keyed HMAC audit integrity with key rotation, anchored-head tail-rollback checks, durable external-anchor jobs and independent-receiver validation (certified WORM not verified).
+- Bounded progressive login delay with administrative unlock and configurable IP/account limits.
+- axe WCAG A/AA browser scans for login, overview, settings and token dialog.
+- Local HTTPS reverse-proxy drill, 50,000-execution soak suite, live n8n replay drill and live process-kill recovery drill.
+- Documentation: final hardening audit, compatibility matrix, replay/signature/audit-anchor/Slack/TLS/soak/process-kill validation.
+
+
 
 ### Fixed
 
 - n8n 2.17.3 rejects `startedAfter`/`startedBefore` on execution listing; the adapter probes support and otherwise filters locally without assuming timestamp ordering.
 - Redacted n8n error objects are no longer turned into a fabricated generic error or silently retried forever.
+- Replay evidence: resumed nodes use the current workflow definition while upstream data is preserved; retry with `loadWorkflow:false` uses the old snapshot.
+- Action DTO/result now retains the provider's new execution ID after reconciliation.
 - Explicit full sync no longer resumes a stale cursor; the watermark advances only after a completed traversal.
 - Archived environments are no longer actionable by direct ID; sync/actions/alerts honor archive state.
 - Worker startup and maintenance recover expired job leases; late action results cannot overwrite `unknown`.
+- Startup now closes any `running` sync immediately (single-process lock) instead of waiting for the 15-minute maintenance cutoff; periodic maintenance keeps the cutoff so it cannot close an in-flight sync.
+- Adapter/credential setup failures now finalize the sync run as `failed` instead of leaving it `running`.
+- A live process kill during a 41-workflow sync was recovered on restart: run marked `INTERRUPTED`, expired lease requeued, retry succeeded, zero duplicate executions.
 - Removed the activation fallback that sent a partial `PUT /workflows/{id}` body.
 - IPv4-mapped/NAT64/6to4/Teredo IPv6 literals are blocked by the SSRF policy; tests use URL-normalized forms.
 - CSV formula injection is neutralized; `/api/*` responses use `Cache-Control: no-store`.
 - Password change/reset revokes API tokens; login failures are generic; rate-limiter memory is bounded.
-- Provider timestamps are validated; sync-run retention is scheduled.
+- Provider timestamps are validated; sync-run retention is scheduled; update-connection repeats DNS/private-address validation.
+- Execution reveal use is audited; redacted error placeholders are treated as unavailable.
+- Development startup no longer shows a permanent 500 while Fastify migrates: Vite waits for `/api/health`, and the console retries transient boot 5xx/network errors with backoff.
+- DNS-named provider hosts (for example `http://localhost:5678`) no longer fail with `ERR_INVALID_IP_ADDRESS` / “fetch failed”. The guarded lookup now honors Node’s `all: true` callback contract; this was why a running n8n on `localhost` appeared unreachable.
+- Documented the correct `N8N_USER_FOLDER` parent semantics and a bounded `NODE_OPTIONS="--max-old-space-size=384 --max-semi-space-size=2"` profile for n8n on 8 GB Windows hosts.
 
 ## [1.0.0] - 2026-12-02
 

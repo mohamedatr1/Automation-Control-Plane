@@ -13,6 +13,7 @@ import { nowIso } from '../../src/server/lib/time.js';
 import { encryptSecret } from '../../src/server/lib/crypto.js';
 import { ensureActionPolicies } from '../../src/server/services/actions.js';
 import { ensureDefaultAlertRules } from '../../src/server/services/alerts.js';
+import { configureAuditFromConfig } from '../../src/server/services/audit.js';
 import type { ConnectionRow, EnvironmentRow, TeamRow, UserRow } from '../../src/server/db/rows.js';
 
 export interface TestHarness {
@@ -64,6 +65,7 @@ export function createHarness(overrides: Record<string, string> = {}): TestHarne
   runMigrations(db, config.migrationsDir);
   const log = pino({ level: 'silent' });
   const ctx: AppContext = { db, config, log };
+  configureAuditFromConfig(db, config);
   const now = nowIso();
 
   const userId = newId('usr');

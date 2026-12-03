@@ -8,10 +8,13 @@ import {
   createApiToken,
   createUser,
   getSelf,
+  listAllApiTokens,
   listApiTokens,
   listUsers,
   resetUserPassword,
   revokeApiToken,
+  rotateApiToken,
+  unlockUser,
   updateUser,
 } from '../services/users.js';
 import {
@@ -24,6 +27,7 @@ import {
 } from '../services/environments.js';
 import { listAuditEntries, exportAuditCsv, exportExecutionsCsv, reportOverview } from '../services/reports.js';
 import { verifyAuditChain, recordAudit } from '../services/audit.js';
+import { auditAnchorStatus, anchorAuditHead } from '../services/audit-anchor.js';
 import { jobStats } from '../services/jobs.js';
 import { getSetting, setSetting } from '../services/settings.js';
 import { recoverInterruptedSyncRuns } from '../services/sync.js';
@@ -77,6 +81,13 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const actor = requireActor(req);
     const body = parse(z.object({ newPassword: z.string().min(12).max(256) }), req.body);
     resetUserPassword(ctx, actor, user, req.params.id, body.newPassword);
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/v1/users/:id/unlock', async (req) => {
+    const user = requireUser(req);
+    const actor = requireActor(req);
+    unlockUser(ctx, actor, user, req.params.id);
     return { ok: true };
   });
 
@@ -157,7 +168,12 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const user = requireUser(req);
     const actor = requireActor(req);
     const body = parse(
-      z.object({ name: z.string().min(1).max(100), readOnly: z.boolean().optional() }),
+      z.object({
+        name: z.string().min(1).max(100),
+        readOnly: z.boolean().optional(),
+        expiresInDays: z.number().int().min(1).max(3650).optional(),
+        currentPassword: z.string().min(1).max(256),
+      }),
       req.body,
     );
     const result = createApiToken(ctx, actor, user, body);
@@ -165,8 +181,37 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
     return { ...result.token, plaintext: result.plaintext };
   });
 
+  app.post<{ Params: { id: string } }>('/api/v1/tokens/:id/rotate', async (req, reply) => {
+    const user = requireUser(req);
+    const actor = requireActor(req);
+    const body = parse(
+      z.object({
+        currentPassword: z.string().min(1).max(256),
+        expiresInDays: z.number().int().min(1).max(3650).optional(),
+        name: z.string().min(1).max(100).optional(),
+      }),
+      req.body,
+    );
+    const result = rotateApiToken(ctx, actor, user, req.params.id, body);
+    reply.status(201);
+    return { ...result.token, plaintext: result.plaintext, rotatedFrom: result.rotatedFrom };
+  });
+
   app.delete<{ Params: { id: string } }>('/api/v1/tokens/:id', async (req, reply) => {
     const user = requireUser(req);
+    const actor = requireActor(req);
+    revokeApiToken(ctx, actor, user, req.params.id);
+    reply.status(204);
+    return null;
+  });
+
+  app.get('/api/v1/admin/tokens', async (req) => {
+    requireAdmin(req);
+    return { data: listAllApiTokens(ctx) };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/v1/admin/tokens/:id', async (req, reply) => {
+    const user = requireAdmin(req);
     const actor = requireActor(req);
     revokeApiToken(ctx, actor, user, req.params.id);
     reply.status(204);
@@ -202,9 +247,21 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
         checked: verification.checked,
         brokenAtId: verification.brokenAtId,
         gaps: verification.gaps,
+        keyed: verification.keyed,
+        anchoredHeadId: verification.anchoredHeadId,
       },
     });
     return verification;
+  });
+
+  app.get('/api/v1/audit/anchor', async (req) => {
+    requireAdmin(req);
+    return auditAnchorStatus(ctx);
+  });
+
+  app.post('/api/v1/audit/anchor', async (req) => {
+    requireAdmin(req);
+    return anchorAuditHead(ctx);
   });
 
   // ---- Reports ------------------------------------------------------------
@@ -293,6 +350,8 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
         privateNetworkAllowed: ctx.config.allowPrivateNetwork,
         insecureHttpAllowed: ctx.config.allowInsecureHttp,
         encryptionKeyId: ctx.config.activeKeyId,
+        auditKeyId: ctx.config.activeAuditKeyId,
+        auditAnchorConfigured: Boolean(ctx.config.auditAnchor.url),
       },
     };
   });
@@ -317,7 +376,7 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
 
   app.post('/api/v1/system/recover-sync', async (req) => {
     requireAdmin(req);
-    const recovered = recoverInterruptedSyncRuns(ctx);
+    const recovered = recoverInterruptedSyncRuns(ctx, { all: true });
     return { recovered };
   });
 }

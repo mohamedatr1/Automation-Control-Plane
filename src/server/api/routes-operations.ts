@@ -86,6 +86,7 @@ const channelBody = z.object({
   kind: z.enum(['slack_webhook', 'generic_webhook']),
   url: z.string().min(10).max(2000),
   signingSecret: z.string().min(16).max(200).optional(),
+  signingSecretId: z.string().min(1).max(64).optional(),
   enabled: z.boolean().optional(),
 });
 

@@ -1,10 +1,11 @@
 import 'dotenv/config';
 import { loadConfig } from '../config.js';
 import { closeDatabase, openDatabase } from '../db/index.js';
-import { verifyAuditChain } from '../services/audit.js';
+import { verifyAuditChain, configureAuditFromConfig } from '../services/audit.js';
 
 const config = loadConfig();
 const db = openDatabase(config.dbPath);
+configureAuditFromConfig(db, config);
 try {
   const result = verifyAuditChain(db);
   console.log(JSON.stringify(result, null, 2));

@@ -35,6 +35,9 @@ Set `APP_ORIGIN` to the external HTTPS URL. When behind a proxy, also set `TRUST
 - **`auth_failed` / 401** — the n8n API key is invalid, revoked or for the wrong instance. Rotate the credential; the control plane does not retry a rejected key.
 - **403 from n8n** — the key lacks a scope. Recreate it with the scopes listed in [n8n-integration.md](n8n-integration.md).
 - **`unreachable` / EGRESS_BLOCKED** — DNS, firewall, TLS or private-network policy. For an internal n8n, set `ALLOW_PRIVATE_NETWORK=true`; consider `EGRESS_ALLOWLIST`. Do not disable the policy for a public deployment.
+- **`Could not reach the provider: fetch failed` for `http://localhost:...`** — this was a guarded-lookup bug fixed in the current tree: Node passes `all: true` and expects an address array, not a single address. Verify with `curl http://localhost:<port>/api/v1/workflows` using the API key; if curl returns 200 but the console still fails, restart the API process so the fixed lookup code is loaded.
+- **`auth_failed` after starting a different n8n data folder** — the API key belongs to the old instance. Recreate the connection with a key from the running n8n instance. The key is not transferable between n8n data folders/encryption keys.
+- **n8n exits with `young object promotion failed` / heap out of memory** — on an 8 GB Windows host, start n8n with `NODE_OPTIONS="--max-old-space-size=384 --max-semi-space-size=2"`. Also confirm `N8N_USER_FOLDER` is the parent folder (for example `D:\n8n`), not the `.n8n` directory itself.
 - **Self-signed certificate** — enable the per-connection option only for a trusted internal host.
 - **Sync queued but nothing happens** — worker disabled or stale. Check `/api/v1/system/status`; heartbeat older than 90s means the worker is not running. Check dead jobs.
 - **Partial sync** — provider pagination cap or a resource error. Inspect the run stats/error and retry. A partial run never marks workflows missing.

@@ -286,7 +286,10 @@ describe('notification delivery', () => {
     expect(delivered.http_status).toBe(200);
     expect(delivered.accepted_at).not.toBeNull();
     expect(webhookPayloads[0]?.event).toBe('alert');
-    expect(String(webhookHeaders[0]?.['x-acp-signature'])).toMatch(/^sha256=/);
+    expect(String(webhookHeaders[0]?.['x-acp-signature'])).toMatch(/^v1=sha256=/);
+    expect(String(webhookHeaders[0]?.['x-acp-timestamp'])).toMatch(/^\d+$/);
+    expect(String(webhookHeaders[0]?.['x-acp-nonce'])).toMatch(/^[a-f0-9]{32}$/);
+    expect(String(webhookHeaders[0]?.['x-acp-key-id'])).toBe('v1');
   });
 
   it('fails a 4xx delivery without retrying and retries a 5xx with backoff', async () => {
@@ -297,7 +300,7 @@ describe('notification delivery', () => {
       { type: 'user', id: h.admin.id, label: h.admin.name, ipHash: null },
       h.adminAuth,
       h.environment.id,
-      { name: 'Retry webhook', kind: 'generic_webhook', url },
+      { name: 'Retry webhook', kind: 'generic_webhook', url, signingSecret: '[REDACTED:secret-assignment]' },
     );
     seedWorkflowAndFailures();
     createAlertRule(h.ctx, { type: 'system', id: null, label: 'test', ipHash: null }, h.adminAuth, h.environment.id, {
@@ -324,6 +327,13 @@ describe('notification delivery', () => {
     webhookStatus = 200;
     const second = await dispatchDueNotifications(h.ctx);
     expect(second.accepted).toBe(1);
+    expect(webhookHeaders).toHaveLength(2);
+    expect(String(webhookHeaders[0]?.['x-acp-event-id'])).toBe(
+      String(webhookHeaders[1]?.['x-acp-event-id']),
+    );
+    expect(String(webhookHeaders[0]?.['x-acp-nonce'])).not.toBe(
+      String(webhookHeaders[1]?.['x-acp-nonce']),
+    );
     const accepted = h.ctx.db.prepare('SELECT state, attempts FROM notifications').get() as {
       state: string;
       attempts: number;

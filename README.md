@@ -118,8 +118,9 @@ npm run dev          # API on :4000, Vite on :5173 (proxies /api)
 npm run typecheck
 npm test             # unit + integration + API + provider fixture tests
 npm run test:perf    # 20k execution performance checks
+npm run test:soak    # 50k execution single-node soak
 npx playwright install chromium
-npm run test:e2e     # isolated E2E instance on :4200
+npm run test:e2e     # isolated E2E instance + axe accessibility on :4200
 ```
 
 In development open **http://localhost:5173**, not the API port. The Vite server proxies `/api/` to Fastify and serves the React modules.
@@ -166,8 +167,10 @@ scripts/                    project bundle generator and developer utilities
 - Provider credentials and webhook URLs are encrypted with **AES-256-GCM** and key IDs; they are never returned by the API or written to audit metadata.
 - Authorization is enforced in the service layer per environment, not only hidden in the UI.
 - Outbound provider/webhook requests validate scheme, DNS-resolved addresses (including IPv4-mapped IPv6), private-network policy, redirects and timeouts (SSRF controls).
-- Provider responses and error text are treated as untrusted: validated, policy-redacted, pattern-redacted, truncated, and never rendered as HTML.
-- Audit entries are append-only at the database level and hash-chained. The chain detects naive edits/deletions; it is unkeyed, so a DB writer who recomputes it is not detected without an external anchor.
+- Provider responses and error text are treated as untrusted: validated, policy-redacted, pattern-redacted, truncated, and never rendered as HTML. Execution reveal is opt-in, audited and requires the provider's reveal scope.
+- API tokens have mandatory expiry, current-password re-authentication for creation/rotation, one-time secret display and revocation on password change.
+- Generic webhooks use a versioned HMAC-SHA256 signature with timestamp, nonce, event ID and key ID; receivers must enforce freshness and nonce deduplication.
+- Audit entries are append-only and HMAC-keyed with a key outside SQLite. Anchored-head checks detect tail rollback; external anchor delivery is verified against an independent HTTP receiver, but certified WORM storage is not verified in this environment.
 - Logs redact credentials, cookies and authorization headers.
 
 See [docs/security.md](docs/security.md) for the threat model and residual risks.
@@ -184,6 +187,10 @@ See [docs/security.md](docs/security.md) for the threat model and residual risks
 - [Troubleshooting](docs/troubleshooting.md)
 - [API guide](docs/api.md)
 - [Testing strategy and evidence](docs/testing.md)
+- [Final hardening audit](docs/FINAL_HARDENING_AUDIT.md)
+- [n8n compatibility matrix](docs/testing/N8N_COMPATIBILITY_MATRIX.md)
+- [Replay live validation](docs/testing/REPLAY_LIVE_VALIDATION.md)
+- [Webhook signature validation](docs/testing/WEBHOOK_SIGNATURE_VALIDATION.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## Honest limitations

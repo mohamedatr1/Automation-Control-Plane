@@ -163,7 +163,7 @@ export async function createConnection(
   return getConnection(ctx, id);
 }
 
-export function updateConnection(
+export async function updateConnection(
   ctx: AppContext,
   actor: AuditActor,
   user: AuthUser,
@@ -175,7 +175,7 @@ export function updateConnection(
     allowSelfSignedTls?: boolean;
     enabled?: boolean;
   },
-): ConnectionRow {
+): Promise<ConnectionRow> {
   assertEnvRole(ctx.db, user, getConnection(ctx, connectionId).environment_id, 'manager');
   const row = getConnection(ctx, connectionId);
   const now = nowIso();
@@ -198,6 +198,9 @@ export function updateConnection(
       },
       'Provider base URL',
     );
+    if (!ctx.config.allowPrivateNetwork) {
+      await resolveAndValidateHost(new URL(baseUrl).hostname, false);
+    }
     resetSync = true;
   }
   if (input.apiKey !== undefined && input.apiKey.trim()) {
@@ -246,6 +249,7 @@ export function updateConnection(
     metadata: {
       nameChanged: input.name !== undefined && input.name.trim() !== row.name,
       baseUrlChanged: baseUrl !== row.base_url,
+      baseUrl: baseUrl,
       credentialRotated: input.apiKey !== undefined && input.apiKey.trim().length > 0,
       tlsChanged: tls !== row.allow_insecure_tls,
       enabled: input.enabled,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, type TestHarness } from '../helpers/harness';
-import { recordAudit, verifyAuditChain } from '../../src/server/services/audit';
+import { configureAuditKeys, recordAudit, verifyAuditChain } from '../../src/server/services/audit';
 
 let h: TestHarness;
 beforeEach(() => {
@@ -63,5 +63,49 @@ describe('audit integrity', () => {
     expect(row.metadata_json).not.toContain('super-secret');
     expect(row.metadata_json).not.toContain('abcdefghijklmnop');
     expect(row.metadata_json).toContain('visible');
+  });
+
+  it('uses HMAC keys and supports key rotation', () => {
+    const oldKey = Buffer.alloc(32, 1);
+    const newKey = Buffer.alloc(32, 2);
+    configureAuditKeys(h.ctx.db, { keys: { old: oldKey }, activeKeyId: 'old' });
+    const actor = { type: 'system' as const, id: null, label: 'test', ipHash: null };
+    recordAudit(h.ctx.db, actor, 'test.old_key', {});
+    configureAuditKeys(h.ctx.db, { keys: { old: oldKey, new: newKey }, activeKeyId: 'new' });
+    recordAudit(h.ctx.db, actor, 'test.new_key', {});
+    const versions = h.ctx.db
+      .prepare('SELECT hash_version, key_id FROM audit_log ORDER BY id')
+      .all() as Array<{ hash_version: string; key_id: string }>;
+    expect(versions.map((v) => v.key_id)).toEqual(['old', 'new']);
+    expect(versions.every((v) => v.hash_version === 'hmac-sha256:v1')).toBe(true);
+    expect(verifyAuditChain(h.ctx.db).ok).toBe(true);
+
+    configureAuditKeys(h.ctx.db, { keys: { new: newKey }, activeKeyId: 'new' });
+    const missingKey = verifyAuditChain(h.ctx.db);
+    expect(missingKey.ok).toBe(false);
+    expect(missingKey.reason).toMatch(/Missing audit key/);
+  });
+
+  it('detects tail truncation against an anchored head', () => {
+    const actor = { type: 'system' as const, id: null, label: 'test', ipHash: null };
+    recordAudit(h.ctx.db, actor, 'test.one', {});
+    recordAudit(h.ctx.db, actor, 'test.two', {});
+    const head = h.ctx.db.prepare('SELECT id, hash FROM audit_log ORDER BY id DESC LIMIT 1').get() as {
+      id: number;
+      hash: string;
+    };
+    h.ctx.db
+      .prepare(
+        `INSERT INTO audit_anchors
+         (id, organization_id, sequence, head_id, head_hash, key_id, payload_json, status, attempts, created_at, anchored_at)
+         VALUES ('anc_test', 'default', 1, ?, ?, 'test', '{}', 'anchored', 1, ?, ?)`,
+      )
+      .run(head.id, head.hash, new Date().toISOString(), new Date().toISOString());
+    h.ctx.db.exec('DROP TRIGGER audit_log_no_delete');
+    h.ctx.db.prepare('DELETE FROM audit_log WHERE id = ?').run(head.id);
+    const verification = verifyAuditChain(h.ctx.db);
+    expect(verification.ok).toBe(false);
+    expect(verification.anchorOk).toBe(false);
+    expect(verification.reason).toMatch(/Anchored audit head/);
   });
 });

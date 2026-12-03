@@ -170,6 +170,7 @@ export function actionToDto(
     connectionName: row.connection_name,
     executionId: row.execution_id,
     providerExecutionId: row.provider_execution_id,
+    providerNewExecutionId: row.provider_new_execution_id,
     justification: row.justification,
     requestedByUserId: row.requested_by,
     requestedByName: row.requester_name,
@@ -838,7 +839,11 @@ export function reconcileAction(
     .run(
       status,
       error,
-      JSON.stringify({ retriedExecutionStatus: execution.status, observedAt: now }),
+      JSON.stringify({
+        retriedExecutionStatus: execution.status,
+        observedAt: now,
+        newExecutionId: action.provider_new_execution_id,
+      }),
       now,
       now,
       actionId,

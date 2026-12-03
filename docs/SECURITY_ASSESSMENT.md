@@ -46,21 +46,31 @@ security surface; their findings are dispositioned below.
 | S7 | **Low** | CSV exports allowed spreadsheet formula injection through user/provider-controlled strings. | `csvEscape()` prefixes cells starting with `=`, `+`, `-`, `@`, tab or carriage return with an apostrophe. |
 | S8 | **Low** | API responses lacked `Cache-Control: no-store`. | `/api/*` responses now set `no-store`. |
 | S9 | **Low** | Failed logins for unknown, disabled and locked accounts returned distinguishable messages, and the email limiter used a different normalization than lookup. | Login failures return a generic `Invalid email or password`; the limiter normalizes with `trim().toLowerCase()`. Audit reasons remain detailed server-side. |
-| S10 | **Low** | Password change/reset revoked sessions but not API tokens; the duplicate `/api/auth/self/password` route did not revoke other sessions. | Both password paths revoke active API tokens; the duplicate route revokes other sessions. API tokens still have no expiry (see residual). |
+| S10 | **Low** | Password change/reset revoked sessions but not API tokens; the duplicate `/api/auth/self/password` route did not revoke other sessions. | Both password paths revoke active API tokens; the duplicate route revokes other sessions. Tokens also expire (S13). |
 | S11 | **Low** | Provider-controlled malformed `startedAt` could poison the sync watermark. | Provider timestamps are validated as parseable dates before normalization; invalid payloads fail as provider-response errors instead of being persisted. |
 | S12 | **Low** | `sync_runs` rows were never pruned despite a retention helper existing. | Daily retention now prunes sync runs older than 180 days. |
+
+### Fixed in the final hardening pass
+
+| ID | Severity | Risk | Decision |
+| --- | --- | --- | --- |
+| S13 | **Medium** | API tokens had no expiry, rotation or re-authentication. | Mandatory expiry, current-password re-authentication for create/rotate, atomic rotation, one-time secret display, last-used/expiry visibility, admin list/revoke, token revocation on password change. Legacy tokens receive a 90-day transition expiry measured from the upgrade and a `legacy` flag. |
+| S14 | **Medium** | Generic webhook signatures had no freshness or nonce. | Versioned canonical signature over timestamp, nonce, method, path, event ID and body hash; freshness window, key ID, constant-time verify and receiver example. |
+| S15 | **Medium** | Audit chain was unkeyed. | HMAC-SHA256 with a key ring outside SQLite, key IDs, rotation verification, legacy-row support, anchored-head tail rollback detection, durable external anchor jobs. Real external anchoring is still **NOT VERIFIED**. |
+| S16 | **Medium** | Hard lockout allowed unauthenticated account denial of service. | Bounded progressive delay, capped counters, generic failures, admin unlock with audit; no permanent lockout. |
+| S17 | **Low** | In-process rate limiter could grow without bound under key spray. | Expiry plus oldest-entry eviction at capacity. |
+| S18 | **Low** | No automated accessibility evidence. | axe WCAG A/AA scans added for login, overview and settings/dialog; contrast fixes applied. |
+| S19 | **Low** | Connection update did not repeat the explicit DNS/private-address pre-check. | Update path now resolves and validates the destination when private-network access is disabled. |
 
 ### Accepted or partially mitigated
 
 | ID | Severity | Risk | Decision |
 | --- | --- | --- | --- |
-| A1 | **Medium** | The audit hash chain is unkeyed SHA-256. An attacker with database write access can recompute the whole chain; it detects naive edits/deletions, not a capable DB writer. | Accepted for v1, and the documentation no longer claims otherwise. Recommended next step: HMAC with a key outside the DB plus an externally anchored head hash. |
-| A2 | **Medium** | Account lockout can be abused to lock a known administrator; the in-process limiter is not shared across processes. | Generic responses and normalized keys reduce enumeration. A bounded, evicting `Map` prevents unbounded growth. Shared/edge rate limiting and admin-unlockable lockouts remain future work. |
-| A3 | **Medium** | API tokens have no expiry or rotation policy, and can be minted from a session without re-entering the password. | Tokens are hashed, revocable, optionally read-only, and now revoked on password change/reset. Expiry/rotation is not implemented. |
-| A4 | **Low** | Generic webhook HMAC covers only the body; there is no timestamp/nonce, so a captured signed request can be replayed. | Accepted for v1; receivers should restrict network exposure. Recommended: sign `timestamp.body` and reject stale timestamps. |
+| A1 | **Medium** | A privileged host attacker controlling both SQLite and the audit key can rewrite history. External anchoring mitigates only when a certified independent sink is configured. | Independent HTTP receiver verified; certified WORM storage **NOT VERIFIED**. |
+| A2 | **Medium** | Progressive delay still creates a temporary availability trade-off; the limiter is not shared across processes. | Bounded and admin-recoverable. Shared/edge limiting remains future work. |
+| A3 | **Low** | API tokens do not auto-notify before expiry and have no automatic rotation schedule. | Expiry is mandatory and visible; rotation is operator-driven. |
 | A5 | **Low** | Setup has a check-then-insert race between concurrent requests with a valid setup token. | Production requires `SETUP_TOKEN`; a leaked token could create more than one admin. Atomic setup remains a hardening item. |
-| A6 | **Low** | `updateConnection` validates URL syntax but does not repeat the explicit DNS pre-check that creation performs. | The request-time guarded lookup still blocks private/reserved addresses, including the fixed IPv6 ranges. Defense-in-depth gap only. |
-| A7 | **Low** | `AUDIT_RETENTION_DAYS` is exposed but audit retention is not applied (audit is intentionally preserved). | Documented as a configuration/UI inconsistency; implement external anchoring before deleting audit history. |
+| A7 | **Low** | `AUDIT_RETENTION_DAYS` is exposed but audit retention is not applied (audit is intentionally preserved). | Documented inconsistency; implement external anchoring before deleting audit history. |
 | A8 | **Medium** | Error messages from provider payloads are sanitized by pattern, not by a formal data-classification guarantee. | Default policy-redacted detail plus targeted secret patterns. Do not enable reveal or payload storage unless the deployment's data policy permits it. |
 
 ---
@@ -68,9 +78,17 @@ security surface; their findings are dispositioned below.
 ## 3. Controls that were verified
 
 - **Authentication:** scrypt password hashing, timing-safe verification, generic
-  login failures, session tokens stored as hashes, HttpOnly/SameSite cookies,
-  per-session CSRF token, origin checks on mutations, login rate limits and
-  lockout state.
+  login failures, session tokens stored as hashes, HttpOnly/SameSite/Secure
+  cookies, per-session CSRF token, origin checks on mutations, login rate limits,
+  bounded progressive delay and admin unlock.
+- **API tokens:** mandatory expiry, current-password re-authentication for
+  create/rotate, SHA-256 hashes at rest, one-time secret display, read-only scope,
+  rotation lineage, last-used visibility, admin inspection/revocation, revocation
+  on password change.
+- **Webhook signatures:** versioned HMAC-SHA256 over timestamp, nonce, method,
+  path, event ID and body hash; key ID, freshness window, constant-time compare.
+- **Audit:** HMAC-SHA256 with a key ring outside SQLite, key IDs/rotation,
+  anchored-head rollback checks, durable external-anchor jobs and delivery state.
 - **Authorization:** service-layer role checks (viewer/operator/approver/
   manager), team ownership, explicit grants, admin-only system/audit routes,
   read-only token rejection, archived-environment denial.
@@ -93,7 +111,7 @@ security surface; their findings are dispositioned below.
 ## 4. Test evidence
 
 - `npm run typecheck` — passed.
-- `npx vitest run` — **15 files / 134 tests passed**, including:
+- `npx vitest run` — **19 files / 158 tests passed**, including:
   - 32 egress/private-address tests, including normalized IPv4-mapped forms;
   - session/CSRF/role/cross-team/archive authorization tests;
   - audit tamper/deletion tests;
@@ -108,14 +126,11 @@ security surface; their findings are dispositioned below.
 
 ## 5. Residual risk summary
 
-1. No third-party penetration test, formal threat model review, or WCAG audit.
-2. Audit integrity is not anchored outside the database; a DB writer can
-   rewrite the chain.
-3. Account lockout remains a denial-of-service vector; rate limits are
-   in-process.
-4. API tokens do not expire; token minting does not require password
-   re-authentication.
-5. Notification HMAC is replayable without a timestamp/nonce.
+1. No third-party penetration test, formal threat model review, or full WCAG audit; axe A/AA scans cover three representative screens.
+2. Audit integrity is keyed and tail-rollback checks use anchored heads. External delivery is verified against an independent HTTP receiver, but certified WORM storage was not available. A privileged host attacker controlling the DB and audit key can still rewrite history.
+3. Progressive login delay is bounded and admin-recoverable, but it remains an availability trade-off; rate limits are in-process.
+4. API tokens have mandatory expiry and re-authentication, but no automatic expiry notification or scheduled rotation.
+5. Generic webhook signatures are replay-resistant only when the receiver persists nonces/event IDs for the freshness window. The example receiver does not persist across restarts.
 6. Execution error text is pattern-sanitized, not guaranteed free of sensitive
    data. Keep reveal and payload storage off unless policy permits.
 7. `ALLOW_PRIVATE_NETWORK=true` intentionally widens outbound reach to trusted
@@ -134,5 +149,9 @@ supported". The accurate statement is:
 
 > SSRF controls block private/reserved destinations by default, including
 > IPv4-mapped IPv6 forms, with a documented opt-in for trusted internal
-> networks. The audit chain detects naive edits/deletions but is not keyed or
-> externally anchored. n8n 2.17.3 is live-verified; other versions are not.
+> networks. Audit entries are HMAC-keyed and tail-rollback checks use anchored
+> heads; external anchoring is implemented and locally tested but a real
+> external sink is unverified. API tokens expire and require re-authentication
+> to create or rotate. Generic webhooks have timestamp/nonce replay protection
+> with receiver-side verification. n8n 2.17.3 is live-verified; other versions
+> are not.

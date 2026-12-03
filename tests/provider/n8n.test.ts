@@ -118,6 +118,26 @@ describe('n8n adapter against the public API contract (controlled fixture server
     expect(listRequests.every((r) => !r.url.includes('startedBefore'))).toBe(true);
   });
 
+  it('resolves DNS hostnames such as localhost through the guarded agent', async () => {
+    server = new MockN8nServer({ workflows: [workflow('wf-1')], executions: [] });
+    await server.start();
+    const port = new URL(server.url).port;
+    const api = new N8nAdapter(
+      {
+        id: 'dns-test',
+        baseUrl: `http://localhost:${port}/api/v1`,
+        apiKey: 'test-api-key-12345',
+        allowSelfSignedTls: false,
+        timeoutMs: 2000,
+        minRequestIntervalMs: 0,
+        allowPrivateNetwork: true,
+      },
+      testConfig({ ALLOW_PRIVATE_NETWORK: 'true', ALLOW_INSECURE_HTTP: 'true' }),
+    );
+    const page = await api.listWorkflows({ limit: 10 });
+    expect(page.data.map((w) => w.id)).toEqual(['wf-1']);
+  });
+
   it('maps 401 to an authentication error', async () => {
     server = new MockN8nServer({ apiKey: 'a-different-key' });
     await server.start();
@@ -193,6 +213,7 @@ describe('n8n adapter against the public API contract (controlled fixture server
     const api = adapter(server, {}, { N8N_REVEAL_EXECUTION_DATA: 'true' });
     const exec = await api.getExecution('9001');
     expect(exec.error?.message).toBe('401 Unauthorized');
+    expect(exec.revealed).toBe(true);
     const detailRequests = server.requests.filter((r) => r.url.includes('/executions/9001'));
     expect(detailRequests).toHaveLength(2);
     expect(detailRequests[1]?.url).toContain('redactExecutionData=false');

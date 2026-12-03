@@ -197,6 +197,15 @@ export function guardedAgent(options: EgressOptions): Agent {
               ? viable.find((a) => a.family === 6)
               : viable.find((a) => a.family === 4) ?? viable[0];
           if (!wanted) return callback(new Error('No viable address'), '', 4);
+          // Node passes `all: true` through some connect paths and expects an
+          // address array in that case. Returning a single address causes
+          // ERR_INVALID_IP_ADDRESS on DNS-named hosts such as localhost.
+          if (lookupOptions.all === true) {
+            return (callback as unknown as (err: NodeJS.ErrnoException | null, addresses: dns.LookupAddress[]) => void)(
+              null,
+              viable,
+            );
+          }
           callback(null, wanted.address, wanted.family);
         });
       }) as never,

@@ -3,12 +3,21 @@
 **Project:** Automation Control Plane
 **Audit date:** 2026-12-03
 **Repository:** `D:\automation-control-plane`
-**Audited state:** final audit pass; working tree clean (see `git log` for the commit)
+**Audited state:** final hardening pass; working tree contains uncommitted hardening changes (no commit or push performed)
 **Runtime:** Windows 11, Node.js 24.14.1, npm 11.11.0, SQLite via better-sqlite3 12.x
 
 This audit distinguishes executed evidence from design intent. A passing unit or
 fixture test is evidence for the behavior it covers, not proof of a live
 provider, production capacity, or a security certification.
+
+> **Final hardening pass (2026-12-03):** API token expiry/rotation/re-auth,
+> versioned webhook replay protection, keyed audit HMAC with external anchor
+> jobs, bounded progressive login delay, axe accessibility scans, local TLS
+> reverse-proxy validation and a 50k soak test were added. See
+> [FINAL_HARDENING_AUDIT.md](FINAL_HARDENING_AUDIT.md). Real Slack delivery is
+> **NOT VERIFIED** because no authorized credential was available. External
+> anchor delivery is verified against an independent HTTP receiver; certified
+> WORM storage is **NOT VERIFIED**.
 
 ---
 
@@ -85,8 +94,8 @@ The compatibility behavior is documented in
 | Check | Command | Result |
 | --- | --- | --- |
 | TypeScript (server/web/e2e) | `npm run typecheck` | **passed** |
-| Unit/integration/API/provider | `npx vitest run` | **134 tests passed** across 15 files |
-| Browser E2E | `npx playwright test` | **9 tests passed** (Chromium, isolated `:4200`) |
+| Unit/integration/API/provider | `npx vitest run` | **158 tests passed** across 19 files |
+| Browser E2E | `npx playwright test` | **12 tests passed** (9 journeys + 3 axe scans), Chromium, isolated `:4200` |
 | Performance suite | `npx vitest run --config vitest.perf.config.ts` | **5 tests passed** |
 | Production build | `npm run build` | **passed** |
 | Dependency audit | `npm audit` | **0 vulnerabilities** |
@@ -198,21 +207,21 @@ tests:
   addressed.
 
 Accepted risks are documented in [SECURITY_ASSESSMENT.md](SECURITY_ASSESSMENT.md):
-unkeyed audit chain, lockout denial of service, non-expiring API tokens,
-replayable notification HMAC, and pattern-based error redaction. No third-party
-penetration test was performed.
+certified WORM anchoring, shared rate limiting, token-expiry notifications and
+pattern-based error redaction. No third-party penetration test was performed.
 
 ### Accepted limitations
 
 - No formal WCAG/accessibility certification or screen-reader audit.
 - No real Slack workspace delivery test; Slack-compatible delivery is verified
   against a local receiver.
+- Real external audit anchoring is not verified; the adapter is tested against a
+  local sink.
 - No hosted GitHub Actions run; local `npm run ci` is the evidence.
 - No n8n 1.x or alternate-edition live test; only 2.17.3 is certified.
-- No soak/load test beyond 20,000 executions.
+- No soak/load test beyond 50,000 executions.
 - SQLite is single-writer; multi-process operation is not a supported topology.
 - No MFA/SSO/SCIM or email password reset.
-- Audit tail truncation is not detectable without an external anchor.
 - Execution payload redaction is pattern-based, not a guarantee.
 
 ---
@@ -237,10 +246,14 @@ Status vocabulary: **VERIFIED**, **PARTIALLY VERIFIED**, **NOT VERIFIED**,
 | Alert evaluation, dedupe/cooldown and notification delivery | **PARTIALLY VERIFIED** | Automated local webhook receiver tests; real Slack workspace not used. |
 | Backup and restore, including encrypted credentials | **VERIFIED** | CLI backup → restore drill and post-restore healthy connection. |
 | Audit chain integrity | **VERIFIED** | CLI and API verification; tamper tests; 24 entries after restore with no gaps. |
+| API token lifecycle (expiry, rotation, re-auth, legacy) | **VERIFIED** | 19 files / 158 tests; migration backfill test; rotation/expiry/re-auth/admin revoke API tests. |
+| Generic webhook replay protection | **VERIFIED** | Versioned timestamp+nonce+body signature tests; signed retry keeps event ID and changes nonce. |
+| Keyed audit integrity and anchoring | **PARTIALLY VERIFIED** | HMAC/key rotation/tail-rollback tests and local anchor sink; real external sink NOT VERIFIED. |
 | Security controls and boundary tests | **PARTIALLY VERIFIED** | Automated security tests and independent code review; no third-party penetration test. |
-| Production deployment | **PARTIALLY VERIFIED** | Production bundle, static console, setup token and health verified locally; hosted CI/systemd/TLS deployment not executed here. |
+| Production deployment | **PARTIALLY VERIFIED** | Production bundle, static console, setup token, Secure cookie/HSTS/CSP/no-store via local HTTPS proxy; hosted deployment not executed. |
 | Performance at 20k executions | **VERIFIED** | 5/5 performance tests; local measurements above. |
-| Accessibility (WCAG 2.2 AA) | **NOT VERIFIED** | Keyboard/focus and theme behavior reviewed; no formal audit. |
+| Soak at 50k executions | **VERIFIED (single-node)** | `npm run test:soak`; 137 MB RSS, 37 MB DB, retention and job burst. |
+| Accessibility (WCAG 2.2 AA) | **PARTIALLY VERIFIED** | axe WCAG A/AA scans pass on login, overview, settings/dialog; no formal comprehensive audit. |
 | n8n version compatibility matrix | **NOT VERIFIED** | Only 2.17.3 live-certified; 1.x and other 2.x releases untested. |
 | Hosted GitHub Actions CI | **NOT VERIFIED** | Workflow exists; local equivalent passes; no remote run. |
 | Docker image | **NOT IMPLEMENTED** | Node + static assets deployment is documented; Docker is not required. |

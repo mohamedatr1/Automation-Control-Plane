@@ -40,19 +40,33 @@ HOST=127.0.0.1
 PORT=4000
 APP_ORIGIN=https://control.example.com
 COOKIE_SECURE=true
-TRUST_PROXY=true
 DATABASE_PATH=/var/lib/acp/acp.db
 BACKUP_DIR=/var/lib/acp/backups
 ARCHIVE_DIR=/var/lib/acp/archives
 MIGRATE_ON_START=false
 APP_ENCRYPTION_KEY=<32-byte-base64>
 APP_ENCRYPTION_KEY_ID=k1
+AUDIT_HMAC_KEY=<separate-32-byte-base64>
+AUDIT_HMAC_KEY_ID=audit-v1
+# Optional external anchor sink (independent append-only destination)
+AUDIT_ANCHOR_URL=https://anchor.example.com/audit-heads
+AUDIT_ANCHOR_SECRET=<32+-char-hmac-secret>
+AUDIT_ANCHOR_KEY_ID=anchor-v1
+API_TOKEN_DEFAULT_DAYS=30
+API_TOKEN_MAX_DAYS=365
 SETUP_TOKEN=<long-random-one-time-token>
+TRUST_PROXY=true
+TRUST_PROXY_HOPS=1
+TRUST_PROXY_ADDRESSES=127.0.0.1
 ALLOW_PRIVATE_NETWORK=true       # only if n8n is on a private network
 ALLOW_INSECURE_HTTP=false
 ```
 
 `SETUP_TOKEN` is mandatory in production. Remove it or rotate it after setup; setup is closed permanently once the first user exists.
+
+`AUDIT_HMAC_KEY` must live outside SQLite and be backed up separately. If it is omitted, a domain-separated key is derived from the encryption key ring; a dedicated key is preferred. Configure `AUDIT_ANCHOR_URL`/`AUDIT_ANCHOR_SECRET` to enable external anchoring; without it, anchors remain pending and external tamper resistance is not verified.
+
+API tokens have mandatory expiry and require the current password to create or rotate. Legacy non-expiring tokens are migrated with a 90-day transition expiry measured from the upgrade and flagged in the console/admin API; rotate them before the deadline.
 
 If n8n is public SaaS, keep `ALLOW_PRIVATE_NETWORK=false`. If n8n is self-hosted inside your network, set it to `true` and restrict who can create connections (managers only). Document this exception in your security file.
 
@@ -101,7 +115,10 @@ Caddy example:
 ```caddyfile
 control.example.com {
   encode gzip
-  reverse_proxy 127.0.0.1:4000
+  reverse_proxy 127.0.0.1:4000 {
+    header_up X-Forwarded-For {remote_host}
+    header_up X-Forwarded-Proto {scheme}
+  }
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
   }
@@ -119,13 +136,13 @@ server {
   location / {
     proxy_pass http://127.0.0.1:4000;
     proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
   }
 }
 ```
 
-Set `TRUST_PROXY=true` only when the proxy is trusted and directly reachable. Set `APP_ORIGIN` to the external HTTPS origin; otherwise CSRF origin checks reject browser mutations.
+Set `TRUST_PROXY=true` only when the proxy is trusted and directly reachable. Set `TRUST_PROXY_HOPS` to the exact number of trusted proxies and `TRUST_PROXY_ADDRESSES` to the proxy's exact IP (loopback is allowed automatically), and make the proxy overwrite `X-Forwarded-For` (do not append client-supplied values). Set `APP_ORIGIN` to the external HTTPS origin; otherwise CSRF origin checks reject browser mutations.
 
 ## 5. First-run setup
 
@@ -173,6 +190,7 @@ SQLite was selected because:
 - it removes database operations from small-team deployments;
 - WAL provides safe concurrent readers, real transactions and integrity constraints;
 - 20k executions / 200 workflows benchmark at sub-50ms list/health queries and ~450ms for a 30-day report in the included performance test;
+- 50k executions / 50 workflows soak at ~53ms list, ~55ms health, ~389ms report, ~137MB RSS, ~37MB SQLite;
 - backups are a single verified file, and restore is auditable.
 
 Limits:
