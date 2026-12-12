@@ -1,11 +1,12 @@
 # Final engineering report
 
 **Project:** Automation Control Plane
-**Version:** 1.0 (unreleased final hardening build)
-**Date:** 2026-12-03
+**Version:** 1.0 (final hardening build)
+**Date:** 2026-12-12
 **Runtime verified:** Windows 11, Node.js 24.14.1, npm 11.11.0, SQLite via better-sqlite3 12.x
 **Live provider:** n8n 2.17.3 (isolated data folder, localhost public API)
 **Baseline commit:** `49961a5`
+**Hardening commit:** `4cfd26c` (docs `a219a4b` plus release-note updates)
 
 This report distinguishes executed evidence from design intent. It does not
 treat a fixture test as live provider evidence, and it does not claim external

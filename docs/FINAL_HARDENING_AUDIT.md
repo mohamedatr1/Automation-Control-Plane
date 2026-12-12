@@ -1,8 +1,8 @@
 # Final hardening audit
 
-**Date:** 2026-12-03
+**Date:** 2026-12-12
 **Baseline commit:** `49961a5` (branch `main`; working tree clean at audit start)
-**Final state:** hardening changes are committed in this pass; no push or release was performed.
+**Final state:** hardening changes committed (`4cfd26c`, docs `a219a4b` plus release-note updates) and pushed to `https://github.com/mohamedatr1/Automation-Control-Plane`.
 **Runtime:** Windows 11, Node.js 24.14.1, npm 11.11.0, SQLite 12.x
 **Live provider:** n8n 2.17.3 (separate data folder, localhost)
 **External services:** no Slack workspace credential; independent HTTP anchor receiver verified; certified WORM sink not available.
